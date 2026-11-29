@@ -81,7 +81,18 @@ PUSH_VERBS: tuple[str, ...] = (
     "adjudicate",
     "sop_revise",
     "sop_activate",
+    "memory_create",
 )
+
+#: The body of the hub's `POST /memory` (`MEMORY_CREATE_KEYS` in its
+#: `agentco/outbox.py`; the drainer forwards named fields only, so a key outside
+#: this set would be dropped on the way and the sender would believe it sent it).
+MEMORY_CREATE_KEYS: tuple[str, ...] = (
+    "label", "layer", "space", "title", "body", "kind", "tags", "applies_to", "provenance",
+)
+
+#: Who wrote an item is the signature, never the payload.
+MEMORY_IDENTITY_KEYS: tuple[str, ...] = ("author", "author_kind", "created_by", "updated_by")
 
 MAX_LINE_BYTES = 64 * 1024
 
@@ -96,8 +107,7 @@ CLASS_NEVER = "never"
 
 #: Statements about work the harness is already doing are ``work``; anything
 #: that proposes a change to shared procedure or memory is ``knowledge``. A
-#: future memory verb belongs in ``knowledge`` and must be added here before it
-#: can be pushed.
+#: new hub verb must be classified here before it can be pushed.
 VERB_CLASS: dict[str, str] = {
     "claim_scope": CLASS_WORK,
     "release_scope": CLASS_WORK,
@@ -107,6 +117,9 @@ VERB_CLASS: dict[str, str] = {
     "adjudicate": CLASS_WORK,
     "sop_revise": CLASS_KNOWLEDGE,
     "sop_activate": CLASS_NEVER,
+    # Shared knowledge, so the owner opts in. The hub applies the same label,
+    # clearance and `memory_disabled` rules it applies over HTTP.
+    "memory_create": CLASS_KNOWLEDGE,
 }
 
 CODE_INVALID = "outbox_line_invalid"
@@ -194,6 +207,23 @@ def _validate(verb: Any, payload: Any, agent_label: Any) -> None:
             "payload sets `actor`. Remove it: the drainer's signature decides the actor; "
             "a self-reported name belongs in `agent_label`."
         )
+    if verb == "memory_create":
+        named = sorted(set(MEMORY_IDENTITY_KEYS) & set(payload))
+        if named:
+            raise _invalid(
+                f"payload names who wrote the item: {named}. Remove it: the signature is the author."
+            )
+        unknown = sorted(set(payload) - set(MEMORY_CREATE_KEYS))
+        if unknown:
+            raise _invalid(
+                f"memory_create payload has unknown key(s) {unknown}; the payload is the body of "
+                f"`POST /memory`: {list(MEMORY_CREATE_KEYS)}."
+            )
+        if not isinstance(payload.get("provenance"), dict):
+            raise _invalid(
+                'memory_create requires `provenance`, an object {kind, ref}, e.g. '
+                '{"kind": "run", "ref": "run:<id>"}. An item with no recorded origin is not written.'
+            )
     if agent_label is not None and not isinstance(agent_label, str):
         raise _invalid(f"agent_label must be a string or absent, got {type(agent_label).__name__}")
 

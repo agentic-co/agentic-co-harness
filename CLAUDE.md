@@ -47,4 +47,4 @@ same turn as any material change.
   repository URL is a path, so the spec is named by package, not located by link.)
 - **Never push or rebase without checking `git log origin/main..HEAD` first.** This repo
   routinely carries unpushed local commits.
-- Tests are `uv run pytest -q`; the green baseline is **2224 passed, 4 skipped** (measured 2026-11-28, on asop-spec 0.6.1). ⚠️ **This figure goes stale every time tests are added** — it has been wrong more than ten times (it read 1896 while the tree measured 2206). It is the smallest instance of N10: a claim about the code, written once, believed after. **Measure it, do not quote it.**
+- Tests are `uv run pytest -q`; the green baseline is **2257 passed, 4 skipped** (measured 2026-11-28, on asop-spec 0.6.1). ⚠️ **This figure goes stale every time tests are added** — it has been wrong more than ten times (it read 1896 while the tree measured 2206). It is the smallest instance of N10: a claim about the code, written once, believed after. **Measure it, do not quote it.**
