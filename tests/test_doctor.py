@@ -979,3 +979,120 @@ def test_doctor_accepts_the_legacy_humans_variable(monkeypatch, tmp_path):
     import os
     assert (os.environ.get("ASOP_HUMANS", "").strip()
             or os.environ.get("AGENTCO_HUMANS", "").strip())
+
+
+# ------------------------------------------- hub reachability, memory prerequisites
+
+def _run(cfg, capsys):
+    code = run_doctor(cfg)
+    return code, capsys.readouterr().out
+
+
+def _hub_node(tmp_path, monkeypatch, hub=None):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "company").mkdir(exist_ok=True)
+    monkeypatch.setenv("AGENTCO_HUB_SECRET", "s3cret")
+    return _hub_cfg(tmp_path, {"url": "http://127.0.0.1:1", "actor": "node-a",
+                               "executor": "claude", **(hub or {})})
+
+
+def test_doctor_degrades_not_breaks_when_the_hub_is_unreachable(tmp_path, monkeypatch, capsys):
+    from agentco_harness import hub_client
+
+    def down(self):
+        raise hub_client.HubUnreachable("connection refused")
+
+    monkeypatch.setattr(hub_client.HubClient, "probe", down)
+    _, out = _run(_hub_node(tmp_path, monkeypatch), capsys)
+    assert "DEGRADED (hub.reachable)" in out
+    assert "BROKEN (hub.reachable)" not in out
+
+
+def test_doctor_degrades_when_the_hub_refuses_or_the_secret_is_missing(tmp_path, monkeypatch, capsys):
+    from agentco_harness import hub_client
+
+    def refuse(self):
+        raise hub_client.HubRefusal("bad_signature", "no", "check the secret", http_status=401)
+
+    monkeypatch.setattr(hub_client.HubClient, "probe", refuse)
+    _, out = _run(_hub_node(tmp_path, monkeypatch), capsys)
+    assert "DEGRADED (hub.reachable)" in out and "bad_signature" in out
+    monkeypatch.delenv("AGENTCO_HUB_SECRET")
+    _, out = _run(str(tmp_path / "config.yaml"), capsys)
+    assert "DEGRADED (hub.reachable)" in out and "secret_required" in out
+
+
+def test_doctor_oks_a_hub_that_answers_and_reports_workdir_roots(tmp_path, monkeypatch, capsys):
+    from agentco_harness import hub_client
+
+    monkeypatch.setattr(hub_client.HubClient, "probe", lambda self: {})
+    _, out = _run(_hub_node(tmp_path, monkeypatch), capsys)
+    assert "OK (hub.reachable)" in out
+    assert "INFO (hub.workdir_roots)" in out
+
+
+def test_doctor_never_probes_a_hub_when_none_is_configured(tmp_path, monkeypatch, capsys):
+    from agentco_harness import hub_client
+
+    def boom(self):
+        raise AssertionError("probed with no hub configured")
+
+    monkeypatch.setattr(hub_client.HubClient, "probe", boom)
+    monkeypatch.chdir(tmp_path)
+    _, out = _run(_healthy_cfg(tmp_path), capsys)
+    assert "hub.reachable" not in out and "hub.workdir_roots" not in out
+
+
+def _memory_cfg(tmp_path, monkeypatch, outbox=None):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "company").mkdir(exist_ok=True)
+    cfg = tmp_path / "config.yaml"
+    data = {"tasks_path": "tasks.jsonl",
+            "llm": {"default_provider": "lmstudio", "default_model": "local"}}
+    if outbox is not None:
+        data["outbox"] = outbox
+    cfg.write_text(yaml.safe_dump(data))
+    return str(cfg)
+
+
+def test_memory_prerequisites_are_info_when_memory_is_not_set_up(tmp_path, monkeypatch, capsys):
+    _, out = _run(_memory_cfg(tmp_path, monkeypatch), capsys)
+    assert "INFO (memory.prerequisites)" in out
+
+
+def test_clean_room_beside_the_node_without_knowledge_class_is_degraded(tmp_path, monkeypatch, capsys):
+    cfg = _memory_cfg(tmp_path, monkeypatch)
+    (tmp_path / "clean-room.json").write_text(
+        '{"schemaVersion": 1, "internal_names": ["Exampleco"]}')
+    _, out = _run(cfg, capsys)
+    assert "DEGRADED (memory.prerequisites)" in out and "knowledge" in out
+    assert "BROKEN (memory.prerequisites)" not in out
+    assert "valid" in out
+
+
+def test_knowledge_enabled_with_no_clean_room_file_is_degraded(tmp_path, monkeypatch, capsys):
+    cfg = _memory_cfg(tmp_path, monkeypatch, {"enabled_classes": ["work", "knowledge"]})
+    _, out = _run(cfg, capsys)
+    assert "DEGRADED (memory.prerequisites)" in out and "clean-room" in out
+    assert "BROKEN (memory.prerequisites)" not in out
+
+
+def test_invalid_default_clean_room_file_is_degraded(tmp_path, monkeypatch, capsys):
+    cfg = _memory_cfg(tmp_path, monkeypatch, {"enabled_classes": ["work", "knowledge"]})
+    (tmp_path / "clean-room.json").write_text('{"schemaVersion": 1, "internal_names": []}')
+    _, out = _run(cfg, capsys)
+    assert "DEGRADED (memory.prerequisites)" in out and "internal_names" in out
+
+
+def test_explicit_clean_room_path_that_cannot_load_is_broken(tmp_path, monkeypatch, capsys):
+    cfg = _memory_cfg(tmp_path, monkeypatch, {"clean_room_path": "nowhere.json"})
+    code, out = _run(cfg, capsys)
+    assert code == 1 and "BROKEN (memory.prerequisites)" in out
+
+
+def test_a_complete_memory_setup_is_all_ok(tmp_path, monkeypatch, capsys):
+    cfg = _memory_cfg(tmp_path, monkeypatch, {"enabled_classes": ["work", "knowledge"]})
+    (tmp_path / "clean-room.json").write_text(
+        '{"schemaVersion": 1, "internal_names": ["Exampleco"]}')
+    _, out = _run(cfg, capsys)
+    assert "(memory.prerequisites)" not in out.replace("OK (memory.prerequisites)", "")

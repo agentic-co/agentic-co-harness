@@ -103,6 +103,15 @@ def init(ctx, company: bool, portfolio: bool, force: bool):
         click.echo(f"Preserved existing {config_path} (use --force to overwrite)")
     else:
         config = Config()
+        # The default triage model is an LM-layer model. Without the `lm` extra
+        # nothing can run it, and doctor rightly calls explicit config that
+        # points at it BROKEN — so a fresh node on a pinned install would fail
+        # its own first doctor on a value the operator never chose. Write the
+        # intended state instead: triage off until the extra is installed.
+        from . import _lm
+
+        if not _lm.available():
+            config.triage.model = "none"
         config.save(config_path)
         click.echo(f"Created {config_path}")
     click.echo(f"Created {config.tasks_path}")
