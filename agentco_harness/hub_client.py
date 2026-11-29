@@ -530,7 +530,7 @@ def hub_item_refusal(config, task: Task) -> Optional[tuple[str, str, str]]:
 
     `hub.workdir_roots` lists the directories a pulled item may run under.
     Unset means unrestricted, so a node keeps working until it opts in (doctor
-    says so). Checks are not restricted here: ADR 0014's check library does not
+    reports `hub.workdir_roots` as INFO while a hub is configured and it is unset). Checks are not restricted here: ADR 0014's check library does not
     exist yet, so there is nothing to name them against (docs/v1-scope.md, A8).
     """
     if not (task.metadata or {}).get(HUB_KEY):

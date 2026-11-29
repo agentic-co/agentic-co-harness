@@ -187,6 +187,9 @@ REQUIRED_IMPORTS = ("yaml", "click")
 #: `Orchestrator._triage`, which reads the same words.
 LM_DISABLED_VALUES = ("none", "off", "disabled")
 
+#: Ceiling on the hub reachability probe, so doctor never hangs on a dead host.
+HUB_PROBE_TIMEOUT_S = 5
+
 # Map of LLM provider -> environment variable holding its API key. Providers
 # not listed (ollama, lmstudio) run locally and need no key.
 PROVIDER_ENV = {
@@ -966,6 +969,86 @@ def collect(config_path: str) -> DoctorReport:
             )
         else:
             _ok(f"hub.executor '{name}' is dispatchable (plane actor: '{hub.actor}')")
+
+    # (o2b) A configured plane should answer. Fail-soft by design: a plane is
+    # advisory (a down plane never stops a cycle), so an unreachable or
+    # refusing one is DEGRADED, never BROKEN. Skipped entirely when no hub is
+    # configured. One authenticated read (`GET /sops`), bounded to a few
+    # seconds so doctor never hangs on a dead host.
+    if hub is not None and getattr(hub, "url", None):
+        _sec("hub.workdir_roots")
+        if getattr(hub, "workdir_roots", None):
+            _ok(f"hub.workdir_roots restricts pulled work to {len(hub.workdir_roots)} director(ies)")
+        else:
+            _info("hub.workdir_roots is unset, so a pulled item may name any workdir "
+                  "(unrestricted by default). Set it to the directories the plane may run "
+                  "work under to opt in to the A8 check.")
+        _sec("hub.reachable")
+        from . import hub_client as _hc
+
+        try:
+            client = _hc.client_from_config(config)
+            if client is not None:
+                client.timeout_s = min(int(client.timeout_s or 5), HUB_PROBE_TIMEOUT_S)
+                client.probe()
+                _ok(f"hub at {hub.url} answered an authenticated read as '{hub.actor}'")
+        except _hc.HubUnreachable as e:
+            _warn(f"hub.url is set but the hub did not answer ({e}) — pull, report and "
+                  f"memory reads are unavailable until it does; the cycle itself keeps running.")
+        except _hc.HubRefusal as e:
+            _warn(f"the hub answered but refused this node ({e.code}: {e.message})"
+                  + (f" — {e.remediation}" if e.remediation else ""))
+        except Exception as e:  # identity/secret problems surface their own message
+            _warn(f"could not check the hub: {e}")
+
+    # (o2c) Memory writes have two prerequisites, and both fail closed with a
+    # refusal at the moment of the write. Doctor says so beforehand. "Memory in
+    # use" means evidence the operator went looking for it: a clean-room list
+    # beside the node, an explicit `outbox.clean_room_path`, `knowledge`
+    # enabled, or a memory_create line already in the outbox.
+    _sec("memory.prerequisites")
+    from . import clean_room as _cr
+    from . import outbox as _ob
+
+    ob_cfg = config.outbox
+    store_dir = Path(config.tasks_path).expanduser().resolve().parent
+    lists_path = _cr.list_path(ob_cfg.clean_room_path, store_dir=store_dir)
+    knowledge_on = _ob.CLASS_KNOWLEDGE in ob_cfg.enabled_classes
+    explicit_cr = bool(ob_cfg.clean_room_path)
+    outbox_file = Path(ob_cfg.path).expanduser()
+    if not outbox_file.is_absolute():
+        outbox_file = store_dir / outbox_file
+    has_memory_lines = False
+    try:
+        if outbox_file.is_file():
+            has_memory_lines = any('"memory_create"' in ln for ln in outbox_file.read_text().splitlines())
+    except OSError:
+        pass
+    in_use = knowledge_on or explicit_cr or has_memory_lines or lists_path.is_file()
+    if not in_use:
+        _info("memory writes are not set up (outbox.enabled_classes is work-only and there "
+              "is no clean-room.json); nothing to check. See docs/install.md, \"Memory writes\".")
+    else:
+        if knowledge_on:
+            _ok("outbox.enabled_classes includes knowledge")
+        else:
+            _warn(f"memory is in use (clean-room list or memory line found) but "
+                  f"outbox.enabled_classes is {ob_cfg.enabled_classes} — every "
+                  f"`memory remember` is refused until `knowledge` is listed.")
+        try:
+            lists = _cr.load_lists(lists_path)
+            _ok(f"clean-room list at {lists_path} is valid ({len(lists.internal_names)} internal name(s))")
+        except _cr.CleanRoomUnavailable as e:
+            msg = (f"clean-room list unusable, so every memory write is refused: {e}. "
+                   f"It needs \"schemaVersion\": 1 and a non-empty internal_names.")
+            # An explicitly named file that cannot load is config that is
+            # demonstrably wrong; a missing default file is just not set up yet.
+            if explicit_cr:
+                _fail(msg)
+            else:
+                _warn(msg)
+        except Exception as e:  # a bad term that fails to compile
+            _warn(f"clean-room list at {lists_path} could not be loaded: {e}")
 
     # (o3) A node holding procedures must declare who its humans are, or the
     # revision policy binds nobody who says otherwise.

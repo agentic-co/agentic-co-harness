@@ -42,10 +42,10 @@ Each row ships on its own, with one acceptance test that fails before the work (
 |---|---|---|---|
 | B1 | **Outbox writer + clean room** | Built and merged (#24, #25) | — |
 | B2 | **Every statement through it** | Report and attest still go over direct HTTP | Report, attest, proposals and memory are outbox lines; the direct HTTP path remains only for pull and renew. |
-| B3 | **The drainer is the hub's** | None on a runtime-only node | The runtime depends on the hub's client package (base install, no server extra) and runs its drainer once per cycle under its drain lock. The runtime never re-implements signing. See "Answers" Q2. |
-| B4 | **Memory client** | None | Write via the 1.1 `memory_create` verb with `provenance{kind,ref}`; read via `/memory/search`. Waits on hub 1.1 item 1. |
-| B5 | **Proposals carry provenance** | Client built (#26); the hub drops `provenance` today | The hub stores it. Waits on hub 1.1 item 3. |
-| B6 | **One line-id derivation** | Runtime derives `ob_` + sha256[:16] itself | Uses the hub's shared helper. Waits on hub 1.1 item 4. |
+| B3 | **The drainer is the hub's** | Partly: the hub package is a pinned dependency; the runtime does not yet run the drainer | The runtime depends on the hub's client package (base install, no server extra) and runs its drainer once per cycle under its drain lock. The runtime never re-implements signing. See "Answers" Q2. |
+| B4 | **Memory client** | Done (#35, #37) | Write via the 1.1 `memory_create` verb with `provenance{kind,ref}`; read via `/memory/search`. |
+| B5 | **Proposals carry provenance** | Done (#36): the hub's drainer reads `provenance` from `changes` | The hub stores it. |
+| B6 | **One line-id derivation** | Done (#36): the runtime uses the hub's `derive_line_id` | Uses the hub's shared helper. |
 
 ### C. One identity per instance
 
@@ -89,7 +89,7 @@ Each row ships on its own, with one acceptance test that fails before the work (
 | A5 | Done. A staged gate sends one attestation per rung, each with `stage` (the old single record with a list as `check` was invalid under the pinned spec); the first rides with the report, the rest go by `attest`. A judged or human gate reports `done` with no attestation. |
 | A6 | Done, with no new field on the hub's wire. The runtime derives the scope (`hub_scope.derive_scope`): repo is the working directory's git `origin` reduced to a host-less `owner/name`, prefix is the working directory relative to the repository root. An item whose scope cannot be derived (no repository, no origin, the root or a single segment, which the hub refuses as too broad) is run unclaimed. A hub-pulled bead is claimed after the node's own checks (A8) and before the executor, and released after, on both dispatch paths; another live holder is a recorded refusal `scope_conflict` (released as `released_due_to_conflict`, the executor never starts, the refusal stays until cleared). A hub that is down, or that refuses the claim for any other reason, does not stop the run: it goes ahead unclaimed and says so. |
 | A7 | Done. `hub.intake: true` pulls up to `hub.intake_max_open` (default 3) minus items still held, at the start of each cycle. Off by default. |
-| A8 | **Partly.** `workdir` must sit under `hub.workdir_roots` (refused `workdir_outside_roots` before the executor starts; unset roots mean unrestricted until a node opts in). Not done: restricting gate checks to named checks. ADR 0014's check library is PROPOSED and does not exist, so there is nothing to name checks against; the raw-command opt-in would be a flag with no library behind it. |
+| A8 | **Partly.** `workdir` must sit under `hub.workdir_roots` (refused `workdir_outside_roots` before the executor starts; unset roots mean unrestricted until a node opts in; `doctor` reports `INFO hub.workdir_roots` while a hub is configured and the list is unset). Not done: restricting gate checks to named checks. ADR 0014's check library is PROPOSED and does not exist, so there is nothing to name checks against; the raw-command opt-in would be a flag with no library behind it. |
 | C3 | Done. New `hub` connection kind (url, actor, secret; validated live against the plane) and `identity.hub`. Under a declared identity the hub secret comes from that connection only, never `AGENTCO_HUB_SECRET`; a connection made for another url or actor is refused `identity_hub_mismatch`. |
 | F1 | Done for the runtime's own prompts and messages (executor, doctor, schedules, rca, orchestrator and the rest). |
 | Config discovery | Done (not in the original scope): `AGENTIC_CO_CONFIG`, then an upward search for `config.yaml`. |
