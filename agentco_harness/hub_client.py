@@ -231,6 +231,31 @@ class HubClient:
     def attest(self, item_id: str, attestation: dict) -> dict:
         return self._request("POST", f"/work/{item_id}/attest", {"attestation": attestation})
 
+    def claim_scope(self, repo: str, prefixes: list[str], intent: str = "implement",
+                    ttl_seconds: Optional[int] = None) -> dict:
+        """Declare where this node is about to work (`POST /scope-claims`).
+
+        Advisory on the plane: the answer carries `leaseUid` and the `conflicts`
+        it revealed, and blocks nothing. What a conflict means for a run is
+        this runtime's call (`hub_scope`)."""
+        payload: dict = {"repo": repo, "prefixes": list(prefixes), "intent": intent}
+        if ttl_seconds is not None:
+            payload["ttlSeconds"] = int(ttl_seconds)
+        return self._request("POST", "/scope-claims", payload)
+
+    def release_scope(self, lease_uid: str, action: str = "released") -> dict:
+        """Close a claim. `released_due_to_conflict` feeds the plane's precision metric."""
+        return self._request("POST", f"/scope-claims/{lease_uid}/release", {"action": action})
+
+    def memory_search(self, q: str, *, cold: bool = False) -> dict:
+        """`GET /memory/search?q=` over the items this actor is cleared for.
+
+        The plane walls first and matches second, so what comes back is
+        already only what this credential may read. A plane with memory off
+        answers `memory_disabled` (404), which surfaces as a `HubRefusal`."""
+        query = urllib.parse.urlencode({"q": q, **({"cold": "1"} if cold else {})})
+        return self._request("GET", "/memory/search", query=query)
+
     def probe(self) -> dict:
         """An authenticated read that costs the plane nothing — `harness hub status`."""
         return self._request("GET", "/sops")

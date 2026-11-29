@@ -1588,8 +1588,8 @@ class Orchestrator:
         )
 
     def _execute_cycle_task(self, task: Task, now: datetime | None = None) -> bool:
-        with self._hub_lease(task):
-            return self._execute_cycle_task_body(task, now)
+        with self._hub_lease(task), self._hub_scope(task) as go:
+            return go and self._execute_cycle_task_body(task, now)
 
     def _execute_cycle_task_body(self, task: Task, now: datetime | None = None) -> bool:
         """Route one cycle task: verify_child and registered handlers → pure in-process code;
@@ -2351,9 +2351,34 @@ class Orchestrator:
             return contextlib.nullcontext()
         return client.keep_lease(task, self.config.hub.lease_ttl_s)
 
+    @contextlib.contextmanager
+    def _hub_scope(self, task: Task):
+        """Claim the scope a hub-pulled bead will work in (docs/v1-scope.md A6),
+        yielding False, with a recorded refusal, when another holder has it.
+
+        Skipped for a bead the node already refuses (A8), so no claim is made for
+        work that will not run; a no-op for any bead the plane did not send."""
+        if not (task.metadata or {}).get("hub") or _hub_client.hub_item_refusal(self.config, task):
+            yield True
+            return
+        try:
+            client = _hub_client.client_from_config(self.config)
+        except _hub_client.HubRefusal:
+            client = None
+        if client is None:
+            yield True
+            return
+
+        def refuse(code: str, message: str, remediation: str) -> None:
+            print(f"[work] REFUSED: {task.id} {message}")
+            self.beads.refuse_dispatch(task.id, code=code, message=message, remediation=remediation)
+
+        with _hub_scope.scope_claim(client, task, on_conflict=refuse) as go:
+            yield go
+
     def _execute_task(self, task: Task) -> bool:
-        with self._hub_lease(task):
-            return self._execute_task_body(task)
+        with self._hub_lease(task), self._hub_scope(task) as go:
+            return go and self._execute_task_body(task)
 
     def _execute_task_body(self, task: Task) -> bool:
         """Execute a single task.
@@ -2735,4 +2760,5 @@ backends.register_executor_backend(
 # of a plane item, and a deferred report (the sweep retries) when the plane
 # is unreachable — the plane is advisory and never blocks a harness.
 from . import hub_client as _hub_client  # noqa: E402
+from . import hub_scope as _hub_scope  # noqa: E402
 register_completion_hook(_hub_client.completion_hook)
