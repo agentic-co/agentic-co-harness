@@ -3,10 +3,19 @@ revision = 5
 requires-python = ">=3.11"
 
 [[package]]
+name = "agentco"
+version = "0.1.0"
+source = { git = "https://github.com/agentic-co/agentic-co-hub?rev=55179426ae21bf2f6372ed012246b0547be7f4f1#55179426ae21bf2f6372ed012246b0547be7f4f1" }
+dependencies = [
+    { name = "asop-spec" },
+]
+
+[[package]]
 name = "agentco-harness"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "agentco" },
     { name = "asop-spec" },
     { name = "click" },
     { name = "pyyaml" },
@@ -28,6 +37,7 @@ partition = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agentco", git = "https://github.com/agentic-co/agentic-co-hub?rev=55179426ae21bf2f6372ed012246b0547be7f4f1" },
     { name = "agentco-harness", extras = ["lm"], marker = "extra == 'dev'" },
     { name = "asop-spec", specifier = ">=0.6.1,<1" },
     { name = "click", specifier = ">=8.0" },
