@@ -1,0 +1,14 @@
+{
+  "name": "agentic-co",
+  "owner": {
+    "name": "agentic-co"
+  },
+  "plugins": [
+    {
+      "name": "agentic-co",
+      "source": "./plugin",
+      "description": "MCP tools, session-start briefing and skills for the agentic-co runtime and hub."
+    }
+  ],
+  "description": "Claude Code plugin for the agentic-co runtime and hub."
+}
