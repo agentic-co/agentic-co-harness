@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agentco": {
+      "command": "agentco",
+      "args": ["serve-mcp"],
+      "env": {
+        "AGENTCO_ACTOR": "${AGENTCO_ACTOR:-}",
+        "AGENTCO_REGISTRY_URL": "${AGENTCO_REGISTRY_URL:-}",
+        "AGENTCO_SECRET": "${AGENTCO_SECRET:-}"
+      }
+    }
+  }
+}
