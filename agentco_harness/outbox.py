@@ -56,7 +56,6 @@ caller's check: this module only knows which classes the owner enabled.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from contextlib import contextmanager
@@ -65,6 +64,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Optional
 
+from agentco.outbox import derive_line_id  # noqa: F401  (the hub's one derivation, ADR 0013 s3)
 from agentco_harness import clean_room
 from agentco_harness.filelock import lock_exclusive, unlock
 
@@ -182,12 +182,6 @@ class PushResult:
     line: dict
     #: False when the same content was already in the file (a replay).
     written: bool
-
-
-def derive_line_id(verb: str, payload: dict, attempt_id: Optional[str] = None) -> str:
-    """Deterministic ``ob_`` id from content; never random."""
-    canon = json.dumps([verb, payload, attempt_id or ""], sort_keys=True, separators=(",", ":"))
-    return "ob_" + hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
 
 
 def _invalid(message: str) -> OutboxRefused:

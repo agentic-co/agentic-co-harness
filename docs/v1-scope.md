@@ -16,7 +16,7 @@ adds no new product surface. Its compatibility line:
 
 | | requires |
 |---|---|
-| hub | **1.1** (memory verb, provenance on `sop_revise`, shared line-id derivation) |
+| hub | **1.1** (memory verb, provenance on `sop_revise`, shared line-id derivation); pinned by commit in `pyproject.toml` |
 | spec | `asop-spec>=0.6.1,<1` (already pinned in `pyproject.toml`; the hub accepts 0.4.0–0.6.1) |
 
 ## The scope
@@ -94,10 +94,10 @@ Each row ships on its own, with one acceptance test that fails before the work (
 | F1 | Done for the runtime's own prompts and messages (executor, doctor, schedules, rca, orchestrator and the rest). |
 | Config discovery | Done (not in the original scope): `AGENTIC_CO_CONFIG`, then an upward search for `config.yaml`. |
 | E1-E3, D3 | **Deferred to 1.1.** |
-| B3 | **Not built, needs a decision.** The runtime has to depend on the hub's client package and the hub offers no supported way to: the package is not published to an index and hub roadmap 1.1 item 5 leaves "a published distribution or a pinned git reference" open, with no test yet that the base install runs the drainer. Until that is decided the runtime keeps its own `hub_client.sign` (pinned to the hub's vector by a test) and drains nothing. |
+| B3 | **Partly.** Done: the runtime depends on the hub package by a pinned git reference (`agentco @ git+...agentic-co-hub@55179426`, hub 1.1 main; `[tool.hatch.metadata] allow-direct-references`), and `hub_client.sign`, `signing_string` and `canonical_query` are the hub's own `agentco.auth` functions, re-exported (literal vectors pinned in `tests/test_hub_client.py`). Not done: running the hub's drainer once per cycle under its drain lock, and B2 (report and attest are still direct HTTP). Move the pin to a version specifier when the hub publishes a distribution. |
 | B4 | Done. Write: `memory.remember` pushes one `memory_create` outbox line (new in `outbox.PUSH_VERBS`, class `knowledge`, so off until the owner enables it; payload keys and the no-author rule mirror the hub's drainer; `provenance` `{kind, ref}` required; the clean room still judges it). Read: `memory.search` over `HubClient.memory_search` (`GET /memory/search`). A hub with memory off answers `memory_disabled`, surfaced as a refusal and never replaced by a local copy. Library only: no CLI command and no wiring from `lesson_triage` yet. |
-| B5 | **Blocked on the hub.** Hub main still refuses `provenance` on `sop_revise` (not in `SOP_BODY_KEYS`, no column), so the runtime's proposals carry it in the durable line only. |
-| B6 | **Blocked on the hub.** Hub main has no shared line-id helper (`Outbox.push` still generates a random id when none is given). The runtime keeps `derive_line_id`. |
+| B5 | Done. `propose_revision` sends `provenance` `{kind, ref}` inside `changes`, where the hub's drainer reads it (a top-level key was dropped on the way). A test runs the hub's own `registry_publisher` and checks `registry.sop_revise` receives it. |
+| B6 | Done. `outbox.derive_line_id` is the hub's `agentco.outbox.derive_line_id`, `Outbox.push` passes `attempt_id`, and literal ids from the retired copy are pinned in `tests/test_outbox.py`, so existing ids did not move. |
 
 ## Not in 1.0
 
@@ -117,8 +117,7 @@ Checked against the hub session's draft map of 2026-11-13.
 - **Report the outcome / take work / trust:** confirmed as written (A2, A3, A8).
 - **Outbox, proposals, digest pinning:** merged, not in review (#24, #25, #26, #27).
 - **Intake:** reporting back is automatic; only pulling is manual (A7).
-- **One more overlap:** request signing. `hub_client.sign` duplicates the hub's `auth.sign`.
-  It should go with B3: one signed client, from the hub package.
+- **One more overlap:** request signing. Resolved by B3: `hub_client.sign` is the hub's `auth.sign`.
 - **One more gap:** the hub credential is outside the per-instance identity (C3).
 
 ## Answers to the three open questions

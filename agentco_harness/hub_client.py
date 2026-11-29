@@ -25,8 +25,6 @@ one, and both write the same receipt so neither reports twice.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import platform
@@ -41,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from agentco.auth import canonical_query, sign, signing_string  # noqa: F401  (the hub's own; re-exported)
 from asop import gates as _asop_gates
 
 from .beads import Beads, Task, TaskStatus, gate_kind
@@ -52,36 +51,6 @@ SIGNATURE_HEADER = "x-agentco-signature"
 #: The provenance a mirrored bead carries. Its presence is what makes a bead
 #: "the plane's": the hook and the sweep both key on it.
 HUB_KEY = "hub"
-
-
-def canonical_query(query: Optional[str]) -> str:
-    """Byte-for-byte the plane's `agentco.auth.canonical_query`: parse, sort,
-    re-encode, so a proxy reordering parameters cannot break a signature while
-    the values stay bound. "" for no query."""
-    if not query:
-        return ""
-    pairs = urllib.parse.parse_qsl(query.lstrip("?"), keep_blank_values=True)
-    return "&".join(
-        f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
-        for k, v in sorted(pairs)
-    )
-
-
-def signing_string(method: str, path: str, timestamp: str, body: bytes,
-                   query: Optional[str] = None) -> str:
-    """Byte-for-byte the plane's `agentco.auth.signing_string`. A second
-    hand-written copy is how a scheme drifts, so the test pins a vector. The
-    query is its own line only when there is one, as on the plane."""
-    digest = hashlib.sha256(body or b"").hexdigest()
-    base = f"{method.upper()}\n{path}\n{timestamp}\n{digest}"
-    canonical = canonical_query(query)
-    return f"{base}\n{canonical}" if canonical else base
-
-
-def sign(secret: str, method: str, path: str, timestamp: str, body: bytes,
-         query: Optional[str] = None) -> str:
-    return hmac.new(secret.encode(), signing_string(method, path, timestamp, body, query).encode(),
-                    hashlib.sha256).hexdigest()
 
 
 class HubRefusal(Exception):

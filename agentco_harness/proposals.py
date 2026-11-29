@@ -16,8 +16,8 @@ its `SOP_BODY_KEYS`, so those keys are validated here, before a line exists:
     sopId        required, the procedure being revised
     changes      required object, keys drawn from SOP_BODY_KEYS only
     title        optional
-    provenance   {kind, ref}, REQUIRED by this module (ADR 0006 s3); the hub's
-                 drainer does not read it, it rides in the durable line
+    provenance   {kind, ref}, REQUIRED by this module (ADR 0006 s3); sent INSIDE
+                 `changes`, where the hub's drainer reads it (hub 1.1, docs/wire.md)
     expected_version   optional, passed through untouched (ADR 0013 s4)
 
 A revision is a proposal by construction: the hub drafts the next version and
@@ -108,10 +108,12 @@ def propose_revision(
             f"changes has key(s) {stray} outside the hub's revision body {list(SOP_BODY_KEYS)}. "
             f"The title goes in `title`; status, version and author are not a proposer's to say."
         )
+    # The hub's drainer forwards `changes` (plus `title`) as the revision body, and
+    # `provenance` is a key of that body (hub 1.1, docs/wire.md): a top-level
+    # `provenance` would be dropped on the way and the sender would believe it sent it.
     payload: dict[str, Any] = {
         "sopId": sop_id,
-        "changes": dict(changes),
-        "provenance": _provenance(provenance),
+        "changes": {**changes, "provenance": _provenance(provenance)},
     }
     if title is not None:
         payload["title"] = _text(title, "title", MAX_REF)
