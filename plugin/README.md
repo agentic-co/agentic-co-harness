@@ -21,14 +21,16 @@ Without them the MCP server fails to start and the hook stays silent.
 
 ## Install into one profile
 
-Run these inside the Claude Code profile you want (for another profile, start it
-with its own `CLAUDE_CONFIG_DIR`):
+From a shell, for the profile you want (for another profile, set its own
+`CLAUDE_CONFIG_DIR` first):
 
 ```
-/plugin marketplace add <path-to-this-repo>        # local clone
-/plugin marketplace add agentic-co/agentic-co-harness   # or from GitHub
-/plugin install agentic-co@agentic-co
+claude plugin marketplace add agentic-co/agentic-co-harness
+claude plugin install agentic-co@agentic-co
 ```
+
+Or inside a running Claude Code session: `/plugin marketplace add agentic-co/agentic-co-harness`
+(or a local clone's path), then `/plugin install agentic-co@agentic-co`.
 
 Then set the variables below in an environment you keep private (a shell profile
 or env file you do not commit) and restart Claude Code.

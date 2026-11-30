@@ -22,6 +22,17 @@ assistant.
 
 ## Status
 
+**Release 1.0.0** is the runtime made correct for a connected node: one runtime, one identity,
+one or more hubs, requiring hub 1.1 and `asop-spec>=0.6.1,<1`. What is in it and what is
+deliberately not is stated in [`docs/v1-scope.md`](docs/v1-scope.md#build-status-what-100-ships)
+and summarised in [`CHANGELOG.md`](CHANGELOG.md). In short, 1.0 ships: config discovery,
+the connections registry and per-instance identity, the `hub` connection kind, hub-of-origin keys,
+fresh fences, lease renewal, per-rung gate attestations, scope claims, opt-in automatic intake,
+`hub.workdir_roots`, the outbox writer with its clean room, memory write and search, digest-pinned
+procedure versions in the store, and the Claude Code plugin. **Deferred past 1.0:** A1 (hub items as a
+separate journal type), A8's named-check restriction, a Bedrock connection kind, B2 (report and attest
+through the outbox) and B3's drainer-per-cycle.
+
 Phases 0–3 of 4 are done: the runtime is extracted, it speaks the ASOP contract,
 it runs procedures locally with no server, and it participates in a coordination
 plane as a level-three client. The suite is green with a fake LM — no network, no
@@ -30,11 +41,11 @@ keys in CI.
 | Phase | Outcome |
 |---|---|
 | **P0 (done)** | v1 core extracted into `agentco_harness`; retro / feeds / sources replaced by registries; RCA escalation target configurable |
-| **P1 (done)** | Shared ASOP contract package (`packages/asop` in the Hub repo) — gate schema, attestation shapes, refusal vocabulary. Both products validate against it |
+| **P1 (done)** | Shared ASOP contract package (`asop-spec`, published on its own and pinned here as `>=0.6.1,<1`) — gate schema, attestation shapes, refusal vocabulary. Both products validate against it |
 | **P2 (done)** | ASOP runtime inside the Harness (create, apply, maintain procedures locally) + the executor backend seam; config lost its v1-only blocks |
 | **P3 (done)** | Optional Hub client — an L2 worker on the plane (pull, report, attest), publishing off by default. Proven end to end: one plane, one procedure, three participants from three vendors |
 | P4 | v1 hub migrates onto the Harness + a LifeOS extension pack that re-registers what P0 removed |
-| Later | The ASOP contract (`agentco-asop`) moves to its own repository with its own releases, and both products pin a version. Until the first version is finalised it stays in the Hub repo's `packages/asop/` and this runtime depends on it by git subdirectory — decided 2026-09-04 |
+| Done | The ASOP contract lives in its own package, `asop-spec`, and both products pin a version |
 
 ### Proven, not asserted
 
@@ -66,6 +77,18 @@ uv run pytest -q
 ```
 
 Console script: `agentic-co` (v1 and the Hub both claim `agentco`).
+
+### Claude Code plugin
+
+The repository is also a Claude Code plugin marketplace (MCP tools, a session-start briefing and
+four skills; see [`plugin/README.md`](plugin/README.md)):
+
+```sh
+claude plugin marketplace add agentic-co/agentic-co-harness
+claude plugin install agentic-co@agentic-co
+```
+
+`agentic-co` and `agentco` must be on the `PATH` of the shell that starts Claude Code.
 
 ## The shape
 
@@ -138,8 +161,8 @@ silently absent.
 ## ASOPs
 
 The runtime keeps procedures in `asops.jsonl` beside the queue, versioned,
-and speaks the ASOP v3 contract (`agentco-asop`, the package the Hub also
-imports — nothing here imports the Hub). An ASOP is an ordered sequence of
+and speaks the ASOP v3 contract (`asop-spec`, the package the Hub also
+imports; the hub's own client package is a separate, pinned dependency used for request signing and outbox line ids). An ASOP is an ordered sequence of
 steps for one type of task; `agentic-co sop run` files a parent bead pinned to
 the version and one bead per step, each carrying its step's text and gate.
 The full definition, verbs and decisions are in the contract's `ASOP.md`.

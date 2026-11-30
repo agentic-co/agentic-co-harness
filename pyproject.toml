@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentco-harness"
-version = "0.1.0"
+version = "1.0.0"
 description = "AgentCo Harness — a standalone agent runtime: beads, schedules, headless executors, and agentic SOPs. Works alone; connects to an AgentCo Hub when one is configured."
 readme = "README.md"
 requires-python = ">=3.11"

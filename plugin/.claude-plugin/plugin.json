@@ -1,6 +1,6 @@
 {
   "name": "agentic-co",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Connect Claude Code to the agentic-co runtime and hub: MCP tools, a session-start briefing, and skills for filing beads, answering human gates, health checks and shared memory.",
   "license": "Apache-2.0",
   "keywords": [
