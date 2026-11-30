@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dspy
 import pytest
 from dspy.utils.dummies import DummyLM
 
@@ -81,9 +82,24 @@ def pm_answer(
     }
 
 
+# DSPy 3.5 changed ChainOfThought: without native reasoning it asks for a ``plan``
+# field (surfaced to callers as ``reasoning``) instead of a ``reasoning`` one.
+_COT_PLAN_FIELD = tuple(int(p) for p in dspy.__version__.split(".")[:2]) >= (3, 5)
+
+
+def fake_lm(replies: list[dict]) -> DummyLM:
+    """A DummyLM for ChainOfThought modules, whichever DSPy generation is installed.
+
+    Write replies with the ``reasoning`` key; on DSPy >= 3.5 it is renamed to ``plan``.
+    """
+    if _COT_PLAN_FIELD:
+        replies = [{("plan" if k == "reasoning" else k): v for k, v in r.items()} for r in replies]
+    return DummyLM(replies, reasoning=True)
+
+
 def make_pm_lm(n: int = 4, **kwargs) -> DummyLM:
     """Build a DummyLM that returns the same PM answer for up to n calls."""
-    return DummyLM([pm_answer(**kwargs) for _ in range(n)], reasoning=True)
+    return fake_lm([pm_answer(**kwargs) for _ in range(n)])
 
 
 @pytest.fixture(autouse=True)

@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 
 import yaml
-from dspy.utils.dummies import DummyLM
 
 import agentco_harness.orchestrator as orchestrator_mod
 from agentco_harness.beads import (
@@ -33,6 +32,8 @@ from agentco_harness.config import AgentConfig, Config, LLMConfig, TiersConfig
 from agentco_harness.executor import ExecResult
 from agentco_harness.orchestrator import Orchestrator
 from agentco_harness.triage import _summarize, triage_order
+
+from .conftest import fake_lm
 
 
 # --------------------------------------------------------------- fixtures
@@ -467,7 +468,7 @@ def test_triage_surfaces_needs_planner_without_spawning(tmp_path, capsys):
     t2 = orch.beads.create(title="b", description="x", assigned_agent="claude")
     tasks = [orch.beads.get(t1.id), orch.beads.get(t2.id)]
 
-    lm = DummyLM(
+    lm = fake_lm(
         [
             {
                 "reasoning": "t1 is big",
@@ -476,8 +477,7 @@ def test_triage_surfaces_needs_planner_without_spawning(tmp_path, capsys):
                 "needs_human": [],
                 "needs_planner": [t1.id],
             }
-        ],
-        reasoning=True,
+        ]
     )
     ordered = triage_order(tasks, lm)
     # needs_planner does NOT change execution order — it is advisory only.
@@ -499,8 +499,8 @@ def test_triage_absent_needs_planner_degrades_to_queue_order(tmp_path, monkeypat
     tasks = [orch.beads.get(t1.id), orch.beads.get(t2.id)]
 
     # DummyLM answer WITHOUT needs_planner — the grown contract is unmet.
-    lm = DummyLM(
-        [{"reasoning": "r", "run_now": [t2.id], "defer": [t1.id], "needs_human": []}], reasoning=True
+    lm = fake_lm(
+        [{"reasoning": "r", "run_now": [t2.id], "defer": [t1.id], "needs_human": []}]
     )
     monkeypatch.setattr(orch, "_make_triage_lm", lambda: lm)
 
