@@ -7,7 +7,6 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from dspy.utils.dummies import DummyLM
 
 import agentco_harness as agentco
 import agentco_harness.orchestrator as orchestrator_mod
@@ -17,6 +16,8 @@ from agentco_harness.config import AgentConfig, Config, LLMConfig
 from agentco_harness.executor import ExecResult
 from agentco_harness.orchestrator import Orchestrator
 from agentco_harness.recurring import RecurringDef
+
+from .conftest import fake_lm
 
 NOW = datetime(2026, 6, 9, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -254,7 +255,7 @@ def test_triage_defer_holds_task_but_verify_child_always_runs(tmp_path, monkeypa
     )
 
     # Triage says: defer BOTH — the verify hold must be overridden.
-    triage_lm = DummyLM(
+    triage_lm = fake_lm(
         [
             {
                 "reasoning": "Nothing is urgent.",
@@ -263,8 +264,7 @@ def test_triage_defer_holds_task_but_verify_child_always_runs(tmp_path, monkeypa
                 "needs_human": [],
                 "needs_planner": [],
             }
-        ],
-        reasoning=True,
+        ]
     )
     monkeypatch.setattr(orch, "_make_triage_lm", lambda: triage_lm)
 

@@ -232,15 +232,14 @@ def test_routes_through_a_real_dspy_predictor(store, beads, cfg):
     """Not just the injectable stub — the default predictor path (`predict=None`,
     same DSPy plumbing `Classifier` uses) must also work end to end."""
     import dspy
-    from dspy.utils.dummies import DummyLM
+    from .conftest import fake_lm
 
     _active(store)
     task = beads.create(title="widget broke", description="d", metadata={"category": "widget"})
 
-    dspy.configure(lm=DummyLM(
+    dspy.configure(lm=fake_lm(
         [{"reasoning": "matches widget-flow", "matched_asop_id": "widget-flow",
           "confidence": 0.95, "reason": "it is a widget-flow case"}],
-        reasoning=True,
     ))
 
     result = route(task, store=store, beads=beads, config=cfg)

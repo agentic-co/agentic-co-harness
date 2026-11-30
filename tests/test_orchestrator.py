@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import dspy
-from dspy.utils.dummies import DummyLM
 
 from agentco_harness.agents import DevAgent, DevOpsAgent, PMAgent
 from agentco_harness.beads import Beads, TaskStatus, MAX_SUBTASKS_PER_TASK
 from agentco_harness.config import AgentConfig, Config, LLMConfig
 from agentco_harness.orchestrator import Orchestrator, infer_provider
 
-from .conftest import make_pm_lm
+from .conftest import fake_lm, make_pm_lm
 
 
 def test_infer_provider_claude():
@@ -168,7 +167,7 @@ def test_dev_agent_does_not_self_spawn(tmp_path):
         "risks": [],
         "ready_to_implement": True,
     }
-    dspy.configure(lm=DummyLM([dev_reply], reasoning=True))
+    dspy.configure(lm=fake_lm([dev_reply]))
 
     agent = DevAgent(beads)
     task = beads.create(title="Build X", description="...", assigned_agent="dev")
@@ -191,7 +190,7 @@ def test_devops_agent_does_not_self_spawn(tmp_path):
         "prevention": ["monitor disk"],
         "can_auto_remediate": True,
     }
-    dspy.configure(lm=DummyLM([devops_reply], reasoning=True))
+    dspy.configure(lm=fake_lm([devops_reply]))
 
     agent = DevOpsAgent(beads)
     task = beads.create(title="Incident", description="x", assigned_agent="devops")

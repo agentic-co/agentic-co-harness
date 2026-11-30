@@ -44,6 +44,9 @@ dev = [
     # found by installing the public repo from a clean clone, which is the only
     # place a developer's already-populated venv cannot hide it.
     "agentco-harness[lm]",
+    # DSPy 3.5 stopped depending on openai/litellm. The SOPBench judge-gate tests drive
+    # the real `openai.OpenAI` client class, so the test environment names it itself.
+    "openai>=1.0",
 ]
 
 [project.scripts]
