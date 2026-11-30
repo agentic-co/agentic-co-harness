@@ -196,6 +196,25 @@ exists but `knowledge` is not enabled), and `BROKEN` only when
 (`agentic-co memory search`) needs a hub (see [connections](connections.md#the-hub-kind-and-the-hub-block))
 but neither prerequisite.
 
+## Claude Code plugin (optional)
+
+Connects a Claude Code profile to the runtime and a hub: MCP tools, a session-start briefing and
+skills for filing beads, health checks, answering gates and memory. Run, with `agentic-co` and
+`agentco` on `PATH`:
+
+```sh
+claude plugin marketplace add agentic-co/agentic-co-harness
+claude plugin install agentic-co@agentic-co
+```
+
+Inside a running session the same steps are `/plugin marketplace add ...` and `/plugin install ...`.
+Environment variables and uninstall are in [`plugin/README.md`](../plugin/README.md).
+
+## Upgrading from 0.1.0
+
+See [`CHANGELOG.md`](../CHANGELOG.md#upgrade-notes-from-010). Existing nodes keep working; run
+`agentic-co doctor` after upgrading.
+
 ## Leave alone on a first run
 
 `agentic-co daemon`, schedules and recurring tasks, and the hub (`hub.url`) are

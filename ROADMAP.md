@@ -95,7 +95,15 @@ deprioritised; work that would tell us whether it can work is not.
 
 ## Next — the current goals
 
-**Runtime 1.0**, cut to match hub 1.1, is scoped in [docs/v1-scope.md](docs/v1-scope.md).
+**Runtime 1.0**, cut to match hub 1.1, is scoped in [docs/v1-scope.md](docs/v1-scope.md), and its
+build status there is the record of what 1.0.0 contains. It is the connected-correct release: config
+discovery, connections and per-instance identity, hub-of-origin keys, fresh fences and lease
+renewal, per-rung gate attestations, scope claims, opt-in intake, `hub.workdir_roots`, the outbox
+writer, memory client and the Claude Code plugin. **Explicitly deferred past 1.0:** A1 (a separate
+journal type for hub items), A8's named-check restriction (needs the hub's check library), a Bedrock
+connection kind, B2 (report and attest as outbox lines) and B3's drainer run once per cycle, plus
+digest resolution at execution (D2), hub procedure fetch (D3), E1-E3 and the orphan-bead doctor check
+(F2). The release is tagged after the hub is tagged, because the harness pins the hub.
 
 Small, independently shippable, each with one acceptance test that fails before the work.
 
