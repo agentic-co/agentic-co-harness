@@ -80,9 +80,9 @@ def test_payload_carries_exactly_what_the_hubs_sop_revise_reads(store):
     p = line["payload"]
     # The drainer does: registry.sop_revise(payload["sopId"], **payload["changes"], title=payload["title"])
     assert p["sopId"] == "asop-1a2b3c4d"
-    assert p["changes"] == CHANGES
+    assert p["changes"] == {**CHANGES, "provenance": PROVENANCE}
     assert p["title"] == "Release without the second approval"
-    assert set(p) == {"sopId", "changes", "title", "provenance"}
+    assert set(p) == {"sopId", "changes", "title"}
     assert line["agent_label"] == "harness-a"
 
 
@@ -125,7 +125,34 @@ def test_an_empty_change_is_not_a_proposal(store):
 def test_provenance_is_the_kind_and_ref_pointer_shape_of_the_hubs_memory(store):
     box = make(store)
     propose_revision(box, sop_id="asop-1a2b3c4d", changes=CHANGES, provenance=PROVENANCE)
-    assert lines(box)[0]["payload"]["provenance"] == {"kind": "bead", "ref": "ac-0badf00d"}
+    assert lines(box)[0]["payload"]["changes"]["provenance"] == {"kind": "bead", "ref": "ac-0badf00d"}
+
+
+def test_the_hubs_own_drainer_hands_provenance_to_sop_revise(store):
+    """B5, against the hub's real line-to-registry mapping (`registry_publisher`,
+    hub 1.1): `provenance` must arrive as a keyword of `registry.sop_revise`.
+    Sent at the top level of the payload it is silently dropped; this fails then."""
+    from agentco.outbox import registry_publisher
+
+    seen = {}
+
+    class Registry:
+        def sop_revise(self, sop_id, **kw):
+            seen.update(sop_id=sop_id, **kw)
+            return {}
+
+    box = make(store)
+    propose_revision(box, sop_id="asop-1a2b3c4d", changes=CHANGES, provenance=PROVENANCE, title="t")
+    registry_publisher(Registry())(lines(box)[0])
+    assert seen["provenance"] == {"kind": "bead", "ref": "ac-0badf00d"}
+    assert seen["title"] == "t" and seen["sop_id"] == "asop-1a2b3c4d"
+
+
+def test_a_changes_object_that_names_provenance_is_refused(store):
+    with pytest.raises(ProposalInvalid):
+        propose_revision(make(store), sop_id="asop-1a2b3c4d",
+                         changes={**CHANGES, "provenance": {"kind": "run", "ref": "x"}},
+                         provenance=PROVENANCE)
 
 
 @pytest.mark.parametrize("prov", [
@@ -249,7 +276,7 @@ def test_adapter_output_feeds_propose_revision_directly(store):
     propose_revision(box, **proposal_from_lesson(LESSON))
     (line,) = lines(box)
     assert line["payload"]["sopId"] == "asop-1a2b3c4d"
-    assert line["payload"]["provenance"]["ref"] == "ac-0badf00d#l-7"
+    assert line["payload"]["changes"]["provenance"]["ref"] == "ac-0badf00d#l-7"
 
 
 def test_adapter_accepts_a_run_source_and_a_bare_target():

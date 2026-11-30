@@ -88,6 +88,12 @@ Two defaults in the generated `config.yaml` worth knowing:
 
 - `llm.default_provider` is `openai`. That only matters for in-process model
   calls; beads dispatched to `claude` use that CLI's own login.
+- `triage.model` is `none` on an install without the `[lm]` extra (which is
+  what a pinned install is), and a DSPy-style model name when the extra is
+  present. Triage is the optional LM step that orders the queue; with it off,
+  beads run in queue order. A node created by an older version, or one that
+  names a triage model while the extra is missing, fails doctor with
+  `BROKEN lm.layer`: set `triage.model: none`, or install the extra.
 - `notify.enabled` is `true` and points at `http://localhost:31337/notify`. If
   you have no notification service there, set `notify.enabled: false`.
 
@@ -111,6 +117,10 @@ A node made with plain `init` exits 1: it adds `BROKEN company.dir` (`company/`
 is missing, so agent documents would be discarded). That message tells you to
 run `agentco init --company`; the command in this package is
 `agentic-co init --company`.
+
+`INFO` lines (`lm.layer`, `memory.prerequisites`, `identity.connections`,
+`usage.telemetry`) are context, not findings. `INFO (lm.layer)` says the LM
+layer is not installed and nothing needs it.
 
 Any other `BROKEN` or `DEGRADED` line is new information. Report it as printed.
 
@@ -143,6 +153,67 @@ when that shell command exits 0. If the bead does not reach `done`, run
 recorded.
 
 Run `agentic-co <command> --help` before using a flag you have not seen here.
+
+## Memory writes (optional)
+
+Writing a memory item to a hub (`agentic-co memory remember`) is off until two
+prerequisites are met. Both fail closed: without them the write is refused, and
+nothing is written to disk.
+
+1. **Enable the `knowledge` class.** `outbox.enabled_classes` defaults to
+   `[work]`. Memory writes are class `knowledge`.
+2. **Give the node a clean-room list.** Everything that leaves the node is
+   checked against a private list of names that must not leave. It is a file
+   called `clean-room.json` beside `tasks.jsonl` (or the path in
+   `outbox.clean_room_path`, or `$AGENTCO_CLEAN_ROOM`). It needs
+   `"schemaVersion": 1` and a non-empty `internal_names`; an empty list is
+   refused because it cannot be told apart from a forgotten one.
+
+```yaml
+# config.yaml
+outbox:
+  enabled_classes: [work, knowledge]
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "internal_names": ["Exampleco", "Project Bluebird"],
+  "never_leave": ["internal-codename"],
+  "people": ["Alex Example"],
+  "internal_domains": ["corp.example.com"]
+}
+```
+
+Only `schemaVersion` and `internal_names` are required. Keep this file out of
+version control: it is the list of what you do not want published. Terms match
+whole words, case-insensitively.
+
+`agentic-co doctor` reports this as `memory.prerequisites`: `INFO` when memory
+is not set up, `DEGRADED` when it is half set up (for example a clean-room file
+exists but `knowledge` is not enabled), and `BROKEN` only when
+`outbox.clean_room_path` names a file that cannot be loaded. Reading memory
+(`agentic-co memory search`) needs a hub (see [connections](connections.md#the-hub-kind-and-the-hub-block))
+but neither prerequisite.
+
+## Claude Code plugin (optional)
+
+Connects a Claude Code profile to the runtime and a hub: MCP tools, a session-start briefing and
+skills for filing beads, health checks, answering gates and memory. Run, with `agentic-co` and
+`agentco` on `PATH`:
+
+```sh
+claude plugin marketplace add agentic-co/agentic-co-harness
+claude plugin install agentic-co@agentic-co
+```
+
+Inside a running session the same steps are `/plugin marketplace add ...` and `/plugin install ...`.
+Environment variables and uninstall are in [`plugin/README.md`](../plugin/README.md).
+
+## Upgrading from 0.1.0
+
+See [`CHANGELOG.md`](../CHANGELOG.md#upgrade-notes-from-010). Existing nodes keep working; run
+`agentic-co doctor` after upgrading.
 
 ## Leave alone on a first run
 

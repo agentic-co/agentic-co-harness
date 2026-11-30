@@ -18,6 +18,27 @@ it. Each instance's config then names which connections it uses.
 | `hub` | many | The credential this instance signs hub requests with: `base_url`, `actor`, and the actor's shared secret (secret file, 0600). Bound to one hub and one actor. Named by `identity.hub`; under a declared identity the hub secret is read from here and never from `AGENTCO_HUB_SECRET`. |
 | `github` | many | A git/GitHub identity: `ssh_key`, `gitconfig` (user.name and email), `gh_config_dir`, optional `expect_github_user`. |
 
+### The `hub` kind and the `hub:` block
+
+Two things in a node's config mention a hub, and they do different jobs:
+
+- The **`hub:` block** (`url`, `actor`, `executor`, `workdir_roots`, `intake`,
+  ...) says *where* the hub is and *how this node behaves* towards it: which
+  local backend runs pulled work, which directories a pulled item may use. It
+  holds no secret.
+- The **`hub` connection** is the *credential*: the actor's shared secret, kept
+  in a 0600 file in the registry and named by `identity.hub`. Under a declared
+  `identity:` the secret is read from there and never from
+  `AGENTCO_HUB_SECRET`. Without `identity:`, `hub.secret_env` (default
+  `AGENTCO_HUB_SECRET`) supplies it.
+
+If `hub.url` is set and `identity:` is declared, `identity.hub` is required;
+`agentic-co doctor` checks that (`identity.connections`), that the hub answers
+(`hub.reachable`, `DEGRADED` when it does not, never `BROKEN`), and that
+`hub.executor` can dispatch. What a node can do at each level of participation,
+from "no hub" to a full participant, is in the hub repository's
+[participation guide](https://github.com/agentic-co/agentic-co-hub/blob/main/docs/participation.md).
+
 ## Registry (machine-level, never in a repo)
 - Location: `$AGENTCO_CONNECTIONS_DIR`, else `~/.config/agentco/connections/`. The directory is mode 0700.
 - One file per connection, `<name>.json`, mode 0600. Name: `^[a-z0-9][a-z0-9-]{0,62}$`.

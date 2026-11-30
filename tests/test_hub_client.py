@@ -104,6 +104,20 @@ def test_signing_string_matches_the_planes_scheme_byte_for_byte():
     assert sign("k", "POST", "/p", "1", b"") == expected
 
 
+def test_the_runtime_signs_with_the_hubs_own_function_and_the_wire_bytes_did_not_move():
+    """B3: one signed client. `hub_client.sign` IS the hub's `agentco.auth.sign`, and
+    the literal vectors below were produced by the runtime's retired copy, so a
+    change on either side of the swap shows as a different signature."""
+    from agentco import auth
+    assert sign is auth.sign and signing_string is auth.signing_string
+    assert sign("k", "POST", "/p", "1", b"") == (
+        "178c387bd58a25135a49ba4929689709c888141149b376945641c4a2eed676d5")
+    assert sign("s3cret", "GET", "/work", "1793318400", b"", "ready=1") == (
+        "5b1fc75da4869179508275af473ed873f60d15e6cbe8e7b4b799db1e90445f04")
+    assert sign("s3cret", "GET", "/events", "1793318400", b"", "since=abc&kind=Human Key") == (
+        "6b2bc79f87eac4094554052cf248f0b8cab1a93584ad90959839b3fc85dd5185")
+
+
 def test_a_bad_secret_is_a_refusal_not_a_crash(plane):
     client = HubClient(url=plane, actor="claude", secret="wrong")
     with pytest.raises(HubRefusal) as e:

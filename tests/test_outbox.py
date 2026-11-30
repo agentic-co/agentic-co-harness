@@ -41,6 +41,7 @@ HUB_PUSH_VERBS = (
     "adjudicate",
     "sop_revise",
     "sop_activate",
+    "memory_create",
 )
 
 REPORT = {"item_id": "w-17", "outcome": "done", "summary": "Ran the nightly sweep."}
@@ -116,6 +117,24 @@ def test_expected_version_rides_in_the_payload_untouched(store):
 
 
 # ---------------------------------------------------- deterministic line_id
+
+
+def test_line_id_is_the_hubs_own_and_the_ids_did_not_move():
+    """B6: no second copy. The literals were produced by the runtime's retired copy
+    (the function the hub's vectors came from), so they pin the swap."""
+    from agentco.outbox import derive_line_id as hub_derive
+    assert derive_line_id is hub_derive
+    assert derive_line_id("work_report", {"a": 1, "b": [1, 2]}) == "ob_f024e13e0ed8ac8e"
+    assert derive_line_id("work_report", {"a": 1, "b": [1, 2]}, "att-1") == "ob_8060b511b365c0ae"
+    assert derive_line_id("sop_revise", {"sopId": "x", "changes": {"purpose": "\u00e9"}}) == "ob_43e043f4f0136be0"
+
+
+def test_push_derives_the_line_id_from_the_attempt(store):
+    box = make(store)
+    one = box.push("work_report", REPORT, attempt_id="att-1")
+    two = box.push("work_report", REPORT, attempt_id="att-2")
+    assert one.line["line_id"] == derive_line_id("work_report", REPORT, "att-1")
+    assert one.line["line_id"] != two.line["line_id"]
 
 
 def test_line_id_is_content_derived_and_stable():

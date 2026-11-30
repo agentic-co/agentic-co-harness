@@ -1,8 +1,10 @@
 # Runtime 1.0: scope, cut to match hub 1.1
 
-**Status:** proposed, 2026-11-14; first build pass 2026-11-28 (see "Build status" below). Nothing here is built unless a row or that section says so. Every "today"
-claim below was read from code at `main` `fd6c0ec`, not remembered; file and function names are
-given so it can be checked again.
+**Status:** scoped 2026-11-14; built in two passes (2026-11-28 and the plugin and doctor work after
+it); this document is the 1.0.0 release scope. The "Build status" section below is the statement of
+what is and is not in 1.0.0; the per-item tables in "The scope" are the original proposal and their
+"today" columns describe `main` `fd6c0ec`, before the build. Where the two disagree, Build status wins.
+It was re-checked against code and tests at `main` `fc9378b`.
 
 ## Why a 1.0 now
 
@@ -16,7 +18,7 @@ adds no new product surface. Its compatibility line:
 
 | | requires |
 |---|---|
-| hub | **1.1** (memory verb, provenance on `sop_revise`, shared line-id derivation) |
+| hub | **1.1** (memory verb, provenance on `sop_revise`, shared line-id derivation); pinned by commit in `pyproject.toml` |
 | spec | `asop-spec>=0.6.1,<1` (already pinned in `pyproject.toml`; the hub accepts 0.4.0–0.6.1) |
 
 ## The scope
@@ -42,10 +44,10 @@ Each row ships on its own, with one acceptance test that fails before the work (
 |---|---|---|---|
 | B1 | **Outbox writer + clean room** | Built and merged (#24, #25) | — |
 | B2 | **Every statement through it** | Report and attest still go over direct HTTP | Report, attest, proposals and memory are outbox lines; the direct HTTP path remains only for pull and renew. |
-| B3 | **The drainer is the hub's** | None on a runtime-only node | The runtime depends on the hub's client package (base install, no server extra) and runs its drainer once per cycle under its drain lock. The runtime never re-implements signing. See "Answers" Q2. |
-| B4 | **Memory client** | None | Write via the 1.1 `memory_create` verb with `provenance{kind,ref}`; read via `/memory/search`. Waits on hub 1.1 item 1. |
-| B5 | **Proposals carry provenance** | Client built (#26); the hub drops `provenance` today | The hub stores it. Waits on hub 1.1 item 3. |
-| B6 | **One line-id derivation** | Runtime derives `ob_` + sha256[:16] itself | Uses the hub's shared helper. Waits on hub 1.1 item 4. |
+| B3 | **The drainer is the hub's** | Partly: the hub package is a pinned dependency; the runtime does not yet run the drainer | The runtime depends on the hub's client package (base install, no server extra) and runs its drainer once per cycle under its drain lock. The runtime never re-implements signing. See "Answers" Q2. |
+| B4 | **Memory client** | Done (#35, #37) | Write via the 1.1 `memory_create` verb with `provenance{kind,ref}`; read via `/memory/search`. |
+| B5 | **Proposals carry provenance** | Done (#36): the hub's drainer reads `provenance` from `changes` | The hub stores it. |
+| B6 | **One line-id derivation** | Done (#36): the runtime uses the hub's `derive_line_id` | Uses the hub's shared helper. |
 
 ### C. One identity per instance
 
@@ -78,25 +80,46 @@ Each row ships on its own, with one acceptance test that fails before the work (
 | F1 | Command name | Prompts and messages say `agentic-co`, not the old `agentco` (executor, doctor, schedules). |
 | F2 | Orphan-bead doctor check | `doctor` warns on a bead with no parent goal. |
 
-## Build status (2026-11-28, branch `feat/v1-config-and-connected`)
+## Build status (what 1.0.0 ships)
 
 | item | state |
 |---|---|
-| A1 | **Partly.** Nothing local can block on or be parented under a hub-pulled bead (`Beads._refuse_hub_owned`), so a local close releases nothing. Not done: the separate journal type of hub ADR 0012 §2. A pulled item is still a bead the executor runs, and completion hooks still fire for it (the hub report is one). Moving to a journal entry changes what the executor runs; that is a design call. |
+| A1 | **Partly (deferred, see "Not in 1.0").** Nothing local can block on or be parented under a hub-pulled bead (`Beads._refuse_hub_owned`), so a local close releases nothing. Not done: the separate journal type of hub ADR 0012 §2. A pulled item is still a bead the executor runs, and completion hooks still fire for it (the hub report is one). Moving to a journal entry changes what the executor runs; that is a design call. |
 | A2 | Done. Key is `hub:<hub generated id from GET /hub>:<item id>` (falls back to the url on a plane that has no `/hub`); a report from any other hub is refused `hub_of_origin_mismatch`, an unconfigured one is not sent. |
 | A3 | Done. A re-lease takes the new attempt; a bead that finished under the old one is refused `stale_attempt` at report time. |
 | A4 | Done. `HubClient.keep_lease` renews every third of the TTL while a mirrored bead runs (both dispatch paths). |
 | A5 | Done. A staged gate sends one attestation per rung, each with `stage` (the old single record with a list as `check` was invalid under the pinned spec); the first rides with the report, the rest go by `attest`. A judged or human gate reports `done` with no attestation. |
-| A6 | **Skipped, needs a decision.** The hub work item has no scope field (hub roadmap open item 7): either the hub adds one or the runtime derives scope from repository and workdir. |
+| A6 | Done, with no new field on the hub's wire. The runtime derives the scope (`hub_scope.derive_scope`): repo is the working directory's git `origin` reduced to a host-less `owner/name`, prefix is the working directory relative to the repository root. An item whose scope cannot be derived (no repository, no origin, the root or a single segment, which the hub refuses as too broad) is run unclaimed. A hub-pulled bead is claimed after the node's own checks (A8) and before the executor, and released after, on both dispatch paths; another live holder is a recorded refusal `scope_conflict` (released as `released_due_to_conflict`, the executor never starts, the refusal stays until cleared). A hub that is down, or that refuses the claim for any other reason, does not stop the run: it goes ahead unclaimed and says so. |
 | A7 | Done. `hub.intake: true` pulls up to `hub.intake_max_open` (default 3) minus items still held, at the start of each cycle. Off by default. |
-| A8 | **Partly.** `workdir` must sit under `hub.workdir_roots` (refused `workdir_outside_roots` before the executor starts; unset roots mean unrestricted until a node opts in). Not done: restricting gate checks to named checks. ADR 0014's check library is PROPOSED and does not exist, so there is nothing to name checks against; the raw-command opt-in would be a flag with no library behind it. |
+| A8 | **Partly (named-check restriction deferred).** `workdir` must sit under `hub.workdir_roots` (refused `workdir_outside_roots` before the executor starts; unset roots mean unrestricted until a node opts in; `doctor` reports `INFO hub.workdir_roots` while a hub is configured and the list is unset). Not done: restricting gate checks to named checks. ADR 0014's check library is PROPOSED and does not exist, so there is nothing to name checks against; the raw-command opt-in would be a flag with no library behind it. |
 | C3 | Done. New `hub` connection kind (url, actor, secret; validated live against the plane) and `identity.hub`. Under a declared identity the hub secret comes from that connection only, never `AGENTCO_HUB_SECRET`; a connection made for another url or actor is refused `identity_hub_mismatch`. |
 | F1 | Done for the runtime's own prompts and messages (executor, doctor, schedules, rca, orchestrator and the rest). |
 | Config discovery | Done (not in the original scope): `AGENTIC_CO_CONFIG`, then an upward search for `config.yaml`. |
-| E1-E3, D3 | **Deferred to 1.1.** |
-| B3-B6 | Untouched; they wait on hub 1.1. |
+| B1 | Done. Outbox writer and clean-room pre-check (#24, #25). |
+| B2 | **Not done (deferred).** Report and attest are still direct HTTP, not outbox lines; only `memory_create` (B4) and proposals (B5) go through the outbox. |
+| C1, C2 | Done. Machine-level connections registry and `agentic-co connect` (kinds `claude_code`, `agy`, `openai_compat`, `github`, `hub`); per-instance `identity:` wired into execution. There is no Bedrock connection kind (deferred). |
+| D1 | Done. Procedure versions are pinned by content digest (store level). |
+| D2 | **Not done.** `AsopStore.resolve_pinned` exists and is tested, but no dispatch path calls it, so a digest mismatch is not yet refused at execution time. |
+| D3 | **Deferred.** No hub procedure fetch; the runtime keeps its own store. |
+| E1-E3 | **Deferred.** |
+| F2 | **Not done.** `doctor` has no orphan-bead (no parent goal) check. |
+| B3 | **Partly (drainer-per-cycle deferred).** Done: the runtime depends on the hub package by a pinned git reference (`agentco @ git+...agentic-co-hub@55179426`, hub 1.1 main; `[tool.hatch.metadata] allow-direct-references`), and `hub_client.sign`, `signing_string` and `canonical_query` are the hub's own `agentco.auth` functions, re-exported (literal vectors pinned in `tests/test_hub_client.py`). Not done: running the hub's drainer once per cycle under its drain lock, and B2 (report and attest are still direct HTTP). Move the pin to a version specifier when the hub publishes a distribution. |
+| B4 | Done. Write: `memory.remember` pushes one `memory_create` outbox line (new in `outbox.PUSH_VERBS`, class `knowledge`, so off until the owner enables it; payload keys and the no-author rule mirror the hub's drainer; `provenance` `{kind, ref}` required; the clean room still judges it). Read: `memory.search` over `HubClient.memory_search` (`GET /memory/search`). A hub with memory off answers `memory_disabled`, surfaced as a refusal and never replaced by a local copy. CLI: `agentic-co memory remember|search` (thin wrappers, added with the Claude Code plugin under `plugin/`). No wiring from `lesson_triage` yet. |
+| B5 | Done. `propose_revision` sends `provenance` `{kind, ref}` inside `changes`, where the hub's drainer reads it (a top-level key was dropped on the way). A test runs the hub's own `registry_publisher` and checks `registry.sop_revise` receives it. |
+| B6 | Done. `outbox.derive_line_id` is the hub's `agentco.outbox.derive_line_id`, `Outbox.push` passes `attempt_id`, and literal ids from the retired copy are pinned in `tests/test_outbox.py`, so existing ids did not move. |
 
 ## Not in 1.0
+
+Deferred on purpose, each stated so nothing reads as shipped that is not:
+
+- **A1, the journal type.** Hub-pulled items remain beads the executor runs; only the local
+  consequences (blocking, re-parenting) are refused. The separate journal type is a design call.
+- **A8, named-check restriction.** Hub gate checks still run as shell; only `workdir` is confined
+  (`hub.workdir_roots`). Waiting on a check library (hub ADR 0014, proposed).
+- **B2 and B3, the outbox end to end.** Report and attest stay direct HTTP, and the runtime does not
+  run the hub's drainer once per cycle. Draining is the hub's own process today.
+- **Bedrock connection kind.** Not implemented; `connect` offers the five kinds above.
+- **D2, D3, E1-E3, F2.** See Build status.
 
 - Reading the hub's change feed (`GET /events`). Later.
 - Usage and cost reporting to the hub. Not planned on either side.
@@ -114,8 +137,7 @@ Checked against the hub session's draft map of 2026-11-13.
 - **Report the outcome / take work / trust:** confirmed as written (A2, A3, A8).
 - **Outbox, proposals, digest pinning:** merged, not in review (#24, #25, #26, #27).
 - **Intake:** reporting back is automatic; only pulling is manual (A7).
-- **One more overlap:** request signing. `hub_client.sign` duplicates the hub's `auth.sign`.
-  It should go with B3: one signed client, from the hub package.
+- **One more overlap:** request signing. Resolved by B3: `hub_client.sign` is the hub's `auth.sign`.
 - **One more gap:** the hub credential is outside the per-instance identity (C3).
 
 ## Answers to the three open questions

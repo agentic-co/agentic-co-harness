@@ -336,3 +336,29 @@ def test_init_still_creates_config_on_fresh_dir(tmp_path, monkeypatch):
     assert (tmp_path / "tasks.jsonl").exists()
     loaded = yaml.safe_load((tmp_path / "config.yaml").read_text())
     assert loaded["tasks_path"] == "tasks.jsonl"
+
+
+def test_init_turns_triage_off_when_the_lm_extra_is_absent(tmp_path, monkeypatch):
+    """A pinned install has no dspy; a default triage model would fail doctor as BROKEN."""
+    from agentco_harness import _lm
+
+    monkeypatch.setattr(_lm, "available", lambda: False)
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["init", "--company"])
+    assert result.exit_code == 0, result.output
+    loaded = yaml.safe_load((tmp_path / "config.yaml").read_text())
+    assert loaded["triage"]["model"] == "none"
+
+    from agentco_harness.doctor import collect
+    report = collect(str(tmp_path / "config.yaml"))
+    assert not [f for f in report.findings if f.check == "lm.layer" and f.status == "broken"]
+
+
+def test_init_keeps_the_default_triage_model_when_the_lm_extra_is_present(tmp_path, monkeypatch):
+    from agentco_harness import _lm
+
+    monkeypatch.setattr(_lm, "available", lambda: True)
+    monkeypatch.chdir(tmp_path)
+    assert CliRunner().invoke(main, ["init"]).exit_code == 0
+    loaded = yaml.safe_load((tmp_path / "config.yaml").read_text())
+    assert loaded["triage"]["model"] != "none"

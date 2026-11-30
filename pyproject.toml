@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentco-harness"
-version = "0.1.0"
+version = "1.0.0"
 description = "AgentCo Harness — a standalone agent runtime: beads, schedules, headless executors, and agentic SOPs. Works alone; connects to an AgentCo Hub when one is configured."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,11 @@ dependencies = [
     # shared with the Hub, and published on its own so this dependency names
     # a version rather than another product's repository URL.
     "asop-spec>=0.6.1,<1",
+    # The hub's client side: request signing (`agentco.auth.sign`) and the
+    # outbox line id (`agentco.outbox.derive_line_id`). The hub package is not
+    # on an index, so it is pinned by commit (hub 1.1). Move this to a version
+    # specifier once a distribution is published; bump the commit deliberately.
+    "agentco @ git+https://github.com/agentic-co/agentic-co-hub@55179426ae21bf2f6372ed012246b0547be7f4f1",
 ]
 
 [project.optional-dependencies]
@@ -43,6 +48,10 @@ dev = [
 
 [project.scripts]
 agentic-co = "agentco_harness.cli:main"
+
+[tool.hatch.metadata]
+# Needed for the pinned git reference to the hub package above.
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentco_harness"]

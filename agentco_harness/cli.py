@@ -103,6 +103,15 @@ def init(ctx, company: bool, portfolio: bool, force: bool):
         click.echo(f"Preserved existing {config_path} (use --force to overwrite)")
     else:
         config = Config()
+        # The default triage model is an LM-layer model. Without the `lm` extra
+        # nothing can run it, and doctor rightly calls explicit config that
+        # points at it BROKEN — so a fresh node on a pinned install would fail
+        # its own first doctor on a value the operator never chose. Write the
+        # intended state instead: triage off until the extra is installed.
+        from . import _lm
+
+        if not _lm.available():
+            config.triage.model = "none"
         config.save(config_path)
         click.echo(f"Created {config_path}")
     click.echo(f"Created {config.tasks_path}")
@@ -3614,6 +3623,87 @@ def hub_sync(ctx):
     for r in receipts:
         click.echo(f"  {r['bead']} → plane {r['item']}: {r['status']} ({r['receipt'].get('state')})")
     click.echo(f"Reported {len(receipts)} outcome(s).")
+
+
+@main.group("memory")
+def memory_group():
+    """Shared memory on the hub (EXPERIMENTAL; the hub has it off by default).
+
+    `remember` writes one outbox line (needs `outbox.enabled_classes` to include
+    `knowledge`); `search` reads from the hub. Thin wrappers over
+    `agentco_harness.memory`; the hub decides labels, clearance and layers."""
+
+
+@memory_group.command("remember")
+@click.option("--owner", required=True, help="Label owner (the hub's label.owner).")
+@click.option("--level", required=True, help="Label level, e.g. internal (the hub's label.level).")
+@click.option("--layer", required=True, help="personal, shared or public.")
+@click.option("--title", required=True)
+@click.option("--body", default=None, help="The item text. Use --body-file - to read stdin.")
+@click.option("--body-file", type=click.File("r"), default=None)
+@click.option("--provenance-kind", required=True, help="Pointer kind, e.g. bead or run.")
+@click.option("--provenance-ref", required=True, help="Pointer ref, e.g. the bead id. A pointer, never content.")
+@click.option("--kind", default=None)
+@click.option("--tag", "tags", multiple=True)
+@click.option("--space", default=None)
+@click.option("--agent-label", default=None)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def memory_remember(ctx, owner, level, layer, title, body, body_file, provenance_kind,
+                    provenance_ref, kind, tags, space, agent_label, as_json):
+    """Queue one memory item for the hub (one outbox line, `memory_create`)."""
+    from pathlib import Path
+
+    from . import memory as memory_mod
+    from .clean_room import CleanRoomRefused, CleanRoomUnavailable
+    from .outbox import Outbox, OutboxRefused
+
+    if (body is None) == (body_file is None):
+        raise click.UsageError("give exactly one of --body or --body-file")
+    text = body if body is not None else body_file.read()
+    config = Config.load(ctx.obj["config_path"])
+    outbox = Outbox(config.outbox, store_dir=Path(config.tasks_path).expanduser().resolve().parent)
+    try:
+        res = memory_mod.remember(
+            outbox, label={"owner": owner, "level": level}, layer=layer, title=title, body=text,
+            provenance={"kind": provenance_kind, "ref": provenance_ref}, kind=kind,
+            tags=list(tags) or None, space=space, agent_label=agent_label,
+        )
+    except OutboxRefused as e:
+        raise click.ClickException(str(e))
+    except (CleanRoomRefused, CleanRoomUnavailable) as e:
+        raise click.ClickException(f"clean room: {e}")
+    out = {"written": bool(res.written), "line_id": res.line.get("line_id")}
+    click.echo(json.dumps(out) if as_json else
+               f"{'queued' if res.written else 'already queued'}: {out['line_id']}")
+
+
+@memory_group.command("search")
+@click.argument("query")
+@click.option("--cold", is_flag=True, help="Include cold-tier items.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def memory_search_cmd(ctx, query, cold, as_json):
+    """Search the hub's shared memory (only what this credential may read)."""
+    from . import memory as memory_mod
+    from .hub_client import HubRefusal, HubUnreachable
+
+    _config, client = _hub_client(ctx)
+    try:
+        items = memory_mod.search(client, query, cold=cold)
+    except memory_mod.MemoryInvalid as e:
+        raise click.ClickException(str(e))
+    except HubUnreachable as e:
+        raise click.ClickException(f"unreachable: {e}")
+    except HubRefusal as e:
+        raise click.ClickException(f"{e.code}: {e.message}")
+    if as_json:
+        click.echo(json.dumps(items, indent=2))
+        return
+    for i in items:
+        click.echo(f"{i.get('item_id', '?')}  {i.get('title', '')}")
+    if not items:
+        click.echo("no matches")
 
 
 from .partition import partition_group  # noqa: E402

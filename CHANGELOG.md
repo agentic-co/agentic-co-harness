@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic
+versioning.
+
+## [Unreleased]
+
+## [1.0.0] - unreleased
+
+The first official release: one runtime connected correctly to one or more hubs. It requires
+hub 1.1 (pinned by commit in `pyproject.toml` until the hub publishes a tag, then by that tag) and
+`asop-spec>=0.6.1,<1`. Scope and per-item status: [`docs/v1-scope.md`](docs/v1-scope.md).
+
+### Added
+- Config discovery: `--config`, then `AGENTIC_CO_CONFIG`, then an upward search for `config.yaml`
+  or `.agentco/config.yaml`, then `config.yaml` in the current directory.
+- Machine-level connections registry and `agentic-co connect` (kinds `claude_code`, `agy`,
+  `openai_compat`, `github`, `hub`), validated live; per-instance `identity:` wired into execution so
+  no subprocess falls back to a machine credential.
+- `hub` connection kind and `identity.hub`: the hub credential is part of the instance identity.
+- Hub client correctness: idempotency key carries the hub's generated id and a report goes only to
+  the hub of origin (`hub_of_origin_mismatch`); a re-lease takes the fresh attempt and a stale one is
+  refused (`stale_attempt`); the lease is renewed while a pulled bead runs.
+- Gate attestations: a staged gate sends one attestation per rung; judged and human gates report
+  `done` without one.
+- Scope claims for hub-pulled items, derived from the working directory's git origin; a conflict is a
+  recorded refusal (`scope_conflict`).
+- Opt-in automatic intake (`hub.intake`, `hub.intake_max_open`).
+- `hub.workdir_roots`: a pulled item's `workdir` must sit under a configured root
+  (`workdir_outside_roots`).
+- Push outbox with a fail-closed clean-room pre-check; procedure proposals with provenance.
+- Memory client: `agentic-co memory remember|search` over the hub's memory verb.
+- Procedure versions pinned by content digest at the store level.
+- Claude Code plugin and marketplace (`plugin/`, `.claude-plugin/`): MCP tools, session-start
+  briefing and skills.
+- Hub package as a pinned dependency; request signing and outbox line ids are the hub's own.
+- `doctor` checks for the hub (`hub.reachable`, `hub.workdir_roots`) and memory prerequisites.
+
+### Changed
+- Prompts and messages say `agentic-co`, not `agentco`.
+- `init` on an install without the `[lm]` extra writes `triage.model: none`.
+- Native Windows no longer fails at import (portable file lock); WSL2 remains the supported path.
+
+### Deferred (not in 1.0.0)
+- A1: hub items as a separate journal type. Pulled items are still beads; local blocking and
+  re-parenting on them are refused.
+- A8: restricting hub gate checks to named checks (needs the hub's check library). Only `workdir`
+  is confined.
+- A Bedrock connection kind.
+- B2: report and attest as outbox lines (still direct HTTP).
+- B3: running the hub's outbox drainer once per cycle.
+- D2 (execution refuses a digest mismatch), D3 (hub procedure fetch), E1-E3, F2 (orphan-bead check).
+
+### Upgrade notes from 0.1.0
+- **Config discovery.** Commands no longer look only in the current directory. If you relied on
+  `config.yaml` being found only in the cwd, set `--config` or `AGENTIC_CO_CONFIG` explicitly, or
+  check that no parent directory holds a `config.yaml` you did not intend. `init` still writes in the
+  current directory and never adopts a parent's.
+- **Hub connection kind.** If `hub.url` is set and `identity:` is declared, `identity.hub` is now
+  required and the hub secret comes only from that connection, not `AGENTCO_HUB_SECRET`
+  (`identity_hub_mismatch` if it was made for another url or actor). Without `identity:` nothing
+  changes: `hub.secret_env` still applies.
+- **New defaults.** `hub.intake` is off; `hub.workdir_roots` is unset, meaning unrestricted, and
+  `doctor` reports an INFO line until you set it; `outbox.enabled_classes` stays `[work]`, so memory
+  writes need `knowledge` enabled plus a clean-room file. A node whose config names a triage model
+  without the `[lm]` extra fails `doctor` with `BROKEN lm.layer`: set `triage.model: none` or install
+  the extra.
+- **Idempotency keys.** Hub-pulled items now use `hub:<hub id>:<item id>` (the old form had no hub
+  component), so a key from 0.1.0 will not match one made by 1.0.0.
+- Run `agentic-co doctor` after upgrading and treat any new BROKEN line as real.

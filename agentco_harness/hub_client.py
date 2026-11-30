@@ -25,8 +25,6 @@ one, and both write the same receipt so neither reports twice.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import platform
@@ -41,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from agentco.auth import canonical_query, sign, signing_string  # noqa: F401  (the hub's own; re-exported)
 from asop import gates as _asop_gates
 
 from .beads import Beads, Task, TaskStatus, gate_kind
@@ -52,36 +51,6 @@ SIGNATURE_HEADER = "x-agentco-signature"
 #: The provenance a mirrored bead carries. Its presence is what makes a bead
 #: "the plane's": the hook and the sweep both key on it.
 HUB_KEY = "hub"
-
-
-def canonical_query(query: Optional[str]) -> str:
-    """Byte-for-byte the plane's `agentco.auth.canonical_query`: parse, sort,
-    re-encode, so a proxy reordering parameters cannot break a signature while
-    the values stay bound. "" for no query."""
-    if not query:
-        return ""
-    pairs = urllib.parse.parse_qsl(query.lstrip("?"), keep_blank_values=True)
-    return "&".join(
-        f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
-        for k, v in sorted(pairs)
-    )
-
-
-def signing_string(method: str, path: str, timestamp: str, body: bytes,
-                   query: Optional[str] = None) -> str:
-    """Byte-for-byte the plane's `agentco.auth.signing_string`. A second
-    hand-written copy is how a scheme drifts, so the test pins a vector. The
-    query is its own line only when there is one, as on the plane."""
-    digest = hashlib.sha256(body or b"").hexdigest()
-    base = f"{method.upper()}\n{path}\n{timestamp}\n{digest}"
-    canonical = canonical_query(query)
-    return f"{base}\n{canonical}" if canonical else base
-
-
-def sign(secret: str, method: str, path: str, timestamp: str, body: bytes,
-         query: Optional[str] = None) -> str:
-    return hmac.new(secret.encode(), signing_string(method, path, timestamp, body, query).encode(),
-                    hashlib.sha256).hexdigest()
 
 
 class HubRefusal(Exception):
@@ -230,6 +199,31 @@ class HubClient:
 
     def attest(self, item_id: str, attestation: dict) -> dict:
         return self._request("POST", f"/work/{item_id}/attest", {"attestation": attestation})
+
+    def claim_scope(self, repo: str, prefixes: list[str], intent: str = "implement",
+                    ttl_seconds: Optional[int] = None) -> dict:
+        """Declare where this node is about to work (`POST /scope-claims`).
+
+        Advisory on the plane: the answer carries `leaseUid` and the `conflicts`
+        it revealed, and blocks nothing. What a conflict means for a run is
+        this runtime's call (`hub_scope`)."""
+        payload: dict = {"repo": repo, "prefixes": list(prefixes), "intent": intent}
+        if ttl_seconds is not None:
+            payload["ttlSeconds"] = int(ttl_seconds)
+        return self._request("POST", "/scope-claims", payload)
+
+    def release_scope(self, lease_uid: str, action: str = "released") -> dict:
+        """Close a claim. `released_due_to_conflict` feeds the plane's precision metric."""
+        return self._request("POST", f"/scope-claims/{lease_uid}/release", {"action": action})
+
+    def memory_search(self, q: str, *, cold: bool = False) -> dict:
+        """`GET /memory/search?q=` over the items this actor is cleared for.
+
+        The plane walls first and matches second, so what comes back is
+        already only what this credential may read. A plane with memory off
+        answers `memory_disabled` (404), which surfaces as a `HubRefusal`."""
+        query = urllib.parse.urlencode({"q": q, **({"cold": "1"} if cold else {})})
+        return self._request("GET", "/memory/search", query=query)
 
     def probe(self) -> dict:
         """An authenticated read that costs the plane nothing — `harness hub status`."""
@@ -536,7 +530,7 @@ def hub_item_refusal(config, task: Task) -> Optional[tuple[str, str, str]]:
 
     `hub.workdir_roots` lists the directories a pulled item may run under.
     Unset means unrestricted, so a node keeps working until it opts in (doctor
-    says so). Checks are not restricted here: ADR 0014's check library does not
+    reports `hub.workdir_roots` as INFO while a hub is configured and it is unset). Checks are not restricted here: ADR 0014's check library does not
     exist yet, so there is nothing to name them against (docs/v1-scope.md, A8).
     """
     if not (task.metadata or {}).get(HUB_KEY):
