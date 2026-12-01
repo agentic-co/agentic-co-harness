@@ -182,6 +182,7 @@ class SlackInboxAdapter:
         count_broadcast: bool = False,
         page_size: int = 30,
         thread_ttl_days: int = THREAD_TTL_DAYS,
+        initial_lookback_hours: float | None = None,
     ) -> None:
         if feed_run is None:
             if profile is None:
@@ -203,6 +204,10 @@ class SlackInboxAdapter:
         # the next page cheap.
         self._page_size = max(1, int(page_size))
         self._ttl = thread_ttl_days * 86400
+        # With no watermark, never read older than this (None = no floor).
+        self._lookback = (
+            None if initial_lookback_hours is None else float(initial_lookback_hours) * 3600
+        )
         self._high: dict[tuple[str, str | None], Decimal] = {}
 
     # -- InboxAdapter protocol ------------------------------------------------
@@ -218,7 +223,7 @@ class SlackInboxAdapter:
         self, container: Container, cursor: str | None
     ) -> tuple[list[InboxItem], str | None]:
         cid = self._require_allowed(container.id)
-        eff = self._effective(cid, None, cursor)
+        eff = self._effective(cid, None, cursor or self._first_run_floor())
         items: list[InboxItem] = []
         page: str | None = None
         for _ in range(self._max_pages):
@@ -286,7 +291,7 @@ class SlackInboxAdapter:
         and are not addressed_to_me. Text that does mention the user is strict.
         """
         stored = self._wm.get(SOURCE, _MENTIONS_KEY) if self._wm else None
-        eff = self._effective(_MENTIONS_KEY, None, stored)
+        eff = self._effective(_MENTIONS_KEY, None, stored or self._first_run_floor())
         data = self._call(self._search_prompt(eff))
         items = []
         for row in data["items"]:
@@ -306,6 +311,12 @@ class SlackInboxAdapter:
         if cid not in self._allowed:
             raise NotAllowlisted("container is not on the allowlist")
         return _check_id(cid, "container id")
+
+    def _first_run_floor(self) -> str | None:
+        """Oldest ts to read when a container has no watermark, or None."""
+        if self._lookback is None:
+            return None
+        return f"{max(0.0, self._clock() - self._lookback):.6f}"
 
     def _effective(self, cid: str, thread: str | None, cursor: str | None) -> Decimal:
         base = _num(cursor) if cursor else Decimal(0)
@@ -352,9 +363,13 @@ class SlackInboxAdapter:
         mine = addressed or is_dm
         tts = row.get("thread_ts")
         tts = tts if isinstance(tts, str) and tts else thread_default
-        link = row.get("permalink")
-        if not (isinstance(link, str) and link):
-            link = build_permalink(self._base_url, cid, ts, tts)
+        # With a configured base URL the link is always built here: the model has
+        # returned other hosts. Its value is used only when no base URL is set
+        # (or the channel is unknown, so a built link would be bogus).
+        link = build_permalink(self._base_url, cid, ts, tts) if cid != "UNKNOWN" else ""
+        if not link:
+            given = row.get("permalink")
+            link = given if isinstance(given, str) else ""
         return InboxItem(
             source=f"{SOURCE}:sweep" if mentions_sweep and not mine else SOURCE,
             container_id=cid,
