@@ -1,0 +1,97 @@
+"""Inbox data model.
+
+Message text is untrusted and may be confidential. ``InboxItem.text`` is held
+in memory only: it is not a dataclass field, so ``repr``, ``asdict``, ``==``,
+``hash`` and ``to_record()`` can never include it. Callers that need the text
+must read ``item.text`` explicitly and decide where it goes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, runtime_checkable
+
+ContainerKind = Literal["dm", "group", "channel", "thread"]
+Retention = Literal["strict", "standard"]
+
+
+@dataclass(frozen=True)
+class Container:
+    """A place messages live (a DM, channel, group, or thread)."""
+
+    id: str
+    kind: ContainerKind
+    name: str = ""
+
+
+@dataclass(frozen=True, init=False)
+class InboxItem:
+    source: str
+    container_id: str
+    container_kind: ContainerKind
+    author: str
+    ts: str
+    permalink: str
+    addressed_to_me: bool
+    retention: Retention
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        container_id: str,
+        container_kind: ContainerKind,
+        author: str,
+        ts: str,
+        permalink: str = "",
+        addressed_to_me: bool = False,
+        retention: Retention = "strict",
+        text: str = "",
+    ) -> None:
+        for name, value in (
+            ("source", source),
+            ("container_id", container_id),
+            ("container_kind", container_kind),
+            ("author", author),
+            ("ts", ts),
+            ("permalink", permalink),
+            ("addressed_to_me", addressed_to_me),
+            ("retention", retention),
+        ):
+            object.__setattr__(self, name, value)
+        # Deliberately outside dataclass fields; see module docstring.
+        object.__setattr__(self, "_text", text)
+
+    @property
+    def text(self) -> str:
+        return self._text  # type: ignore[attr-defined]
+
+    def to_record(self) -> dict[str, Any]:
+        """Serializable metadata only. Never contains message text."""
+        return {
+            "source": self.source,
+            "container_id": self.container_id,
+            "container_kind": self.container_kind,
+            "author": self.author,
+            "ts": self.ts,
+            "permalink": self.permalink,
+            "addressed_to_me": self.addressed_to_me,
+            "retention": self.retention,
+        }
+
+
+@runtime_checkable
+class InboxAdapter(Protocol):
+    def identity(self) -> str:
+        """Who 'me' is on this source (used to compute addressed_to_me)."""
+        ...
+
+    def containers(self, allowlist: list[str]) -> list[Container]:
+        """Containers to read, restricted to the allowlist."""
+        ...
+
+    def fetch(
+        self, container: Container, cursor: str | None
+    ) -> tuple[list[InboxItem], str | None]:
+        """Items newer than ``cursor`` and the next cursor. Read-only."""
+        ...
