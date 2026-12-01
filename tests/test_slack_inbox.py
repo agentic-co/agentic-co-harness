@@ -73,7 +73,7 @@ def test_containers_and_allowlist_enforced():
 
 def test_item_mapping_and_retention():
     stub = Stub(ok([
-        row("1.1", mentions_me=True),
+        row("1.1", text=f"hi <@{ME}> there"),
         row("1.2"),
     ]), ok([row("2.1")]))
     a = make(stub)
@@ -83,7 +83,7 @@ def test_item_mapping_and_retention():
     assert cur == "1.2"
     dm, _ = a.fetch(Container("D1", "dm"), None)
     assert dm[0].addressed_to_me and dm[0].retention == "strict"
-    assert items[0].text == SECRET
+    assert items[1].text == SECRET
 
 
 def test_pagination_and_guard():
@@ -162,15 +162,91 @@ def test_thread_replies_cursors_and_ttl(tmp_path):
 
 def test_mention_sweep_one_call_outside_allowlist():
     stub = Stub(ok([
-        row("9.1", channel="C777"),
-        row("9.2", channel="D55", is_dm=True),
+        row("9.1", channel="C777", text=f"ping <@{ME}>"),
+        row("9.2", channel="D55"),
     ]))
     a = make(stub, allow=("C1",))
     items = a.sweep_mentions()
     assert len(stub.prompts) == 1 and ME in stub.prompts[0]
     assert {i.container_id for i in items} == {"C777", "D55"}
-    assert all(i.addressed_to_me and i.retention == "strict" for i in items)
+    by = {i.container_id: i for i in items}
+    assert by["C777"].addressed_to_me and by["C777"].retention == "strict"
+    assert by["C777"].source == "slack"
+    assert by["D55"].addressed_to_me and by["D55"].container_kind == "dm"
     assert {i.container_kind for i in items} == {"channel", "dm"}
+
+
+def test_sweep_unmatched_text_surfaces_marked_sweep():
+    stub = Stub(ok([row("9.1", channel="C777", mentions_me=True)]))
+    (it,) = make(stub, allow=("C1",)).sweep_mentions()
+    assert not it.addressed_to_me and it.retention == "standard"
+    assert it.source == "slack:sweep"
+
+
+# -- B7: deterministic mapper (the model never judges "is this for me") -------
+
+BASE = "https://example.invalid"
+
+
+def fetch_one(r, container=Container("C1", "channel"), **kw):
+    items, _ = make(Stub(ok([r])), **kw).fetch(container, None)
+    return items[0]
+
+
+@pytest.mark.parametrize("text", [f"yo <@{ME}> look", f"yo <@{ME}|name> look"])
+@pytest.mark.parametrize("claim", [{"mentions_me": False}, {}])
+def test_mention_in_text_is_addressed_regardless_of_model(text, claim):
+    it = fetch_one(row("1.1", text=text, **claim))
+    assert it.addressed_to_me and it.retention == "strict"
+
+
+def test_no_mention_not_addressed_even_if_model_claims():
+    it = fetch_one(row("1.1", text="hello <@U0OTHER>", mentions_me=True))
+    assert not it.addressed_to_me and it.retention == "standard"
+    # prefix collision must not match
+    assert not fetch_one(row("1.2", text=f"<@{ME}X>")).addressed_to_me
+
+
+def test_broadcast_mentions_only_when_configured():
+    r = row("1.1", text="<!channel> standup")
+    assert not fetch_one(r).addressed_to_me
+    assert fetch_one(r, count_broadcast=True).addressed_to_me
+
+
+def test_dm_from_container_not_model():
+    it = fetch_one(row("1.1", is_dm=False), Container("D1", "dm"))
+    assert it.container_kind == "dm" and it.addressed_to_me
+    assert slack_inbox.is_dm_container("D9") and not slack_inbox.is_dm_container("C9")
+    # a model claiming is_dm in a channel changes nothing
+    assert not fetch_one(row("1.2", is_dm=True)).addressed_to_me
+
+
+def test_permalink_built_from_base_url_and_thread_form():
+    it = fetch_one(row("1700000000.123456", permalink=""), workspace_base_url=BASE + "/")
+    assert it.permalink == f"{BASE}/archives/C1/p1700000000123456"
+    stub = Stub(ok([row("1700000009.000100", permalink="", thread_ts="1700000000.123456")]))
+    a = make(stub, workspace_base_url=BASE, clock=lambda: 1_700_000_100.0)
+    items, _ = a.fetch_threads([("C1", "1700000000.123456")])
+    assert items[0].permalink == (
+        f"{BASE}/archives/C1/p1700000009000100?thread_ts=1700000000.123456&cid=C1")
+
+
+def test_model_permalink_kept_and_absent_base_url_gives_empty():
+    assert fetch_one(row("1.1", permalink="x://given"),
+                     workspace_base_url=BASE).permalink == "x://given"
+    assert fetch_one(row("1.2", permalink="")).permalink == ""
+
+
+def test_dedupe_key_and_prompts_have_no_model_judgement():
+    assert slack_inbox.dedupe_key("C1", "1.1") == "C1:1.1"
+    stub = Stub(ok([row("1.1")]), ok([]), ok([]))
+    a = make(stub)
+    a.fetch(Container("C1", "channel"), None)
+    a.sweep_mentions()
+    assert all("mentions_me" not in p and "is_dm" not in p for p in stub.prompts)
+    assert "verbatim" in stub.prompts[0]
+    assert "mentions_me" not in str(slack_inbox.OUTPUT_SCHEMA)
+    assert "is_dm" not in str(slack_inbox.OUTPUT_SCHEMA)
 
 
 def test_rate_limit_retry_once_then_success():
@@ -209,12 +285,12 @@ def test_feed_failure_surfaces():
 def test_text_never_in_repr_record_logs_or_errors(caplog, tmp_path):
     caplog.set_level(logging.DEBUG)
     wm = WatermarkStore(tmp_path / "wm.json")
-    a = make(Stub(ok([row("1.1", mentions_me=True)]),
+    a = make(Stub(ok([row("1.1", text=f"{SECRET} <@{ME}>")]),
                   FeedFailure("boom", SECRET)), watermarks=wm)
     items, _ = a.fetch(Container("C1", "channel"), None)
     wm.commit()
     it = items[0]
-    assert it.text == SECRET
+    assert it.text.startswith(SECRET)
     assert SECRET not in repr(it) and SECRET not in str(it.to_record())
     assert SECRET not in (tmp_path / "wm.json").read_text()
     assert SECRET not in caplog.text

@@ -49,6 +49,14 @@ def test_union_type_string_or_null(value, ok):
     assert (_check(schema, value) is None) is ok
 
 
+def test_raw_row_schema_passes_real_validator():
+    raw = {**ROW, "thread_ts": "1.0", "channel": "C1", "permalink": ""}
+    assert _check(OUTPUT_SCHEMA, {"items": [raw], "next_cursor": None}) is None
+    assert "mentions_me" not in OUTPUT_SCHEMA["properties"]["items"]["items"]["properties"]
+    bad = {k: v for k, v in raw.items() if k != "text"}
+    assert _check(OUTPUT_SCHEMA, {"items": [bad]}) is not None
+
+
 def test_union_type_does_not_crash_on_nested_use():
     assert _check(OUTPUT_SCHEMA, GOOD) is None
     assert _check(OUTPUT_SCHEMA, {"items": [ROW], "next_cursor": "abc"}) is None

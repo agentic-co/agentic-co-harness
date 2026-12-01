@@ -18,9 +18,13 @@ Safety properties
 Output contract the prompt asks the run for (``OUTPUT_SCHEMA``)::
 
     {"items": [{"id", "author", "ts", "permalink", "text", "thread_ts"?,
-                "mentions_me"?, "is_dm"?, "channel"?}],
+                "channel"?}],
      "next_cursor": <pagination token or null when no further page>,
      "error"?: {"type": "rate_limited"|..., "retry_after"?: seconds}}
+
+The model returns RAW rows only. It never judges whether a message is "for me":
+``addressed_to_me`` and ``is_dm`` are computed here, deterministically, by
+``is_addressed_to`` / ``is_dm_container`` (see ``map_row``).
 
 ``next_cursor`` is a *pagination* token. The watermark returned by ``fetch``
 is computed here as the newest item ``ts`` seen.
@@ -60,8 +64,6 @@ _ITEM_SCHEMA = {
         "permalink": {"type": "string"},
         "text": {"type": "string"},
         "thread_ts": {"type": "string"},
-        "mentions_me": {"type": "boolean"},
-        "is_dm": {"type": "boolean"},
         "channel": {"type": "string"},
     },
 }
@@ -119,6 +121,50 @@ def _kind(container_id: str) -> str:
     return {"D": "dm", "G": "group"}.get(container_id[:1], "channel")
 
 
+# -- deterministic mapping (no model judgement) --------------------------------
+
+_BROADCAST_TOKENS = ("<!channel>", "<!here>", "<!everyone>")
+_USERGROUP_RE = re.compile(r"<!subteam\^[A-Z0-9]+(?:\|[^>]*)?>")
+
+
+def is_addressed_to(
+    text: str, user_id: str, *, count_broadcast: bool = False
+) -> bool:
+    """True if ``text`` mentions ``user_id`` (``<@U1>`` or ``<@U1|name>``).
+
+    Channel-wide (``@channel``/``@here``/``@everyone``) and user-group mentions
+    count only when ``count_broadcast`` is set (default off).
+    """
+    if not isinstance(text, str):
+        return False
+    if f"<@{user_id}>" in text or f"<@{user_id}|" in text:
+        return True
+    if count_broadcast:
+        return any(t in text for t in _BROADCAST_TOKENS) or bool(_USERGROUP_RE.search(text))
+    return False
+
+
+def is_dm_container(container_id: str, container_kind: str = "") -> bool:
+    """DM-ness comes from the container, never from the model."""
+    return container_kind == "dm" or container_id[:1] == "D"
+
+
+def build_permalink(
+    base_url: str, channel: str, ts: str, thread_ts: str | None = None
+) -> str:
+    """``{base}/archives/{channel}/p{ts-without-dot}`` (+ thread query), or ``""``."""
+    if not base_url or not _ID_RE.match(channel or "") or not _TS_RE.match(ts or ""):
+        return ""
+    url = f"{base_url.rstrip('/')}/archives/{channel}/p{ts.replace('.', '')}"
+    if thread_ts and thread_ts != ts and _TS_RE.match(thread_ts):
+        url += f"?thread_ts={thread_ts}&cid={channel}"
+    return url
+
+
+def dedupe_key(channel: str, ts: str) -> str:
+    return f"{channel}:{ts}"
+
+
 class SlackInboxAdapter:
     def __init__(
         self,
@@ -131,6 +177,8 @@ class SlackInboxAdapter:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
         max_pages: int = 10,
+        workspace_base_url: str = "",
+        count_broadcast: bool = False,
         page_size: int = 30,
         thread_ttl_days: int = THREAD_TTL_DAYS,
     ) -> None:
@@ -145,6 +193,9 @@ class SlackInboxAdapter:
         self._sleep = sleep
         self._clock = clock
         self._max_pages = max_pages
+        # Private config (never hardcoded). Empty -> permalinks left empty.
+        self._base_url = (workspace_base_url or "").rstrip("/")
+        self._count_broadcast = bool(count_broadcast)
         # Small pages: every message is copied through the model, so a big page is
         # slow and can truncate the JSON at the output limit. The watermark makes
         # the next page cheap.
@@ -210,7 +261,9 @@ class SlackInboxAdapter:
                 for row in data["items"]:
                     if row.get("id") == tts or row.get("ts") == tts:
                         continue  # the parent is not a reply
-                    it = self._to_item(row, cid, "thread", mentions_sweep=False)
+                    it = self._to_item(
+                        row, cid, "thread", mentions_sweep=False, thread_default=tts
+                    )
                     if it is not None:
                         items.append(it)
                 page = data.get("next_cursor") or None
@@ -226,15 +279,18 @@ class SlackInboxAdapter:
     def sweep_mentions(self) -> list[InboxItem]:
         """One search call for the user id across Slack, outside the allowlist.
 
-        Results are always addressed_to_me and strict retention.
+        Hits are surfaced even if the text does not mention the user (the model
+        is not trusted to have filtered); those are marked ``source="slack:sweep"``
+        and are not addressed_to_me. Text that does mention the user is strict.
         """
         stored = self._wm.get(SOURCE, _MENTIONS_KEY) if self._wm else None
         eff = self._effective(_MENTIONS_KEY, None, stored)
         data = self._call(self._search_prompt(eff))
         items = []
         for row in data["items"]:
-            cid = row.get("channel") or "UNKNOWN"
-            kind = "dm" if row.get("is_dm") else "channel"
+            ch = row.get("channel")
+            cid = ch if isinstance(ch, str) and _ID_RE.match(ch) else "UNKNOWN"
+            kind = _kind(cid)
             it = self._to_item(row, cid, kind, mentions_sweep=True)
             if it is not None:
                 items.append(it)
@@ -259,9 +315,10 @@ class SlackInboxAdapter:
         seen: set[str] = set()
         out = []
         for it in sorted(items, key=lambda i: _num(i.ts)):
-            if _num(it.ts) <= eff or it.ts in seen:
+            key = dedupe_key(it.container_id, it.ts)
+            if _num(it.ts) <= eff or key in seen:
                 continue
-            seen.add(it.ts)
+            seen.add(key)
             out.append(it)
         return out
 
@@ -279,23 +336,33 @@ class SlackInboxAdapter:
         return newest
 
     def _to_item(
-        self, row: dict, cid: str, kind: str, *, mentions_sweep: bool
+        self, row: dict, cid: str, kind: str, *, mentions_sweep: bool,
+        thread_default: str | None = None,
     ) -> InboxItem | None:
         ts = row.get("ts")
         if not isinstance(ts, str) or not _TS_RE.match(ts):
             return None
-        is_dm = bool(row.get("is_dm")) or kind == "dm"
-        mine = bool(row.get("mentions_me")) or is_dm or mentions_sweep
+        text = str(row.get("text", ""))
+        is_dm = is_dm_container(cid, kind)
+        addressed = is_addressed_to(
+            text, self._user_id, count_broadcast=self._count_broadcast
+        )
+        mine = addressed or is_dm
+        tts = row.get("thread_ts")
+        tts = tts if isinstance(tts, str) and tts else thread_default
+        link = row.get("permalink")
+        if not (isinstance(link, str) and link):
+            link = build_permalink(self._base_url, cid, ts, tts)
         return InboxItem(
-            source=SOURCE,
+            source=f"{SOURCE}:sweep" if mentions_sweep and not mine else SOURCE,
             container_id=cid,
             container_kind=kind,  # type: ignore[arg-type]
             author=str(row.get("author", "")),
             ts=ts,
-            permalink=str(row.get("permalink", "")),
+            permalink=link,
             addressed_to_me=mine,
             retention="strict" if mine else "standard",
-            text=str(row.get("text", "")),
+            text=text,
         )
 
     def _call(self, prompt: str) -> dict:
@@ -341,8 +408,7 @@ class SlackInboxAdapter:
             f"exclusive); limit={self._page_size} per page. The tool returns NEWEST-first; "
             f"the next page cursor is its next_cursor field, passed back as cursor. "
             f"{self._page_clause(page)}"
-            f"For each message set mentions_me=true if it mentions user id "
-            f"{self._user_id}; set is_dm=true if the conversation is a direct message. "
+            "Copy every message verbatim and do not interpret, filter or classify it. "
             "Set permalink to the message permalink if the tool returns one, "
             "otherwise to an empty string (do not invent one). "
             "Do not read any other conversation."
@@ -355,7 +421,7 @@ class SlackInboxAdapter:
             f"message_ts (the thread's parent message ts): {tts}. Only replies with "
             f"ts strictly greater than {eff} (oldest={eff}, exclusive). "
             f"{self._page_clause(page)}"
-            f"Set mentions_me=true where a reply mentions user id {self._user_id}. "
+            "Copy every reply verbatim and do not interpret, filter or classify it. "
             "Set thread_ts on every item; set permalink if the tool returns one, "
             "otherwise an empty string. Do not read any other conversation."
         )
@@ -367,8 +433,9 @@ class SlackInboxAdapter:
             f"limit=20 (the maximum), sort=timestamp, sort_dir=desc, and "
             f"after={int(eff)} (Unix seconds, NOT Slack ts format). Keep only "
             f"results with ts strictly greater than {eff}. For each result set "
-            f"`channel` to its conversation id, mentions_me=true, and is_dm "
-            f"accordingly. Set permalink if returned, otherwise an empty string."
+            f"`channel` to its conversation id. Copy every result verbatim and do "
+            f"not interpret or classify it. Set permalink if returned, otherwise "
+            f"an empty string."
         )
 
     @staticmethod
