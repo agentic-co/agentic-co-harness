@@ -91,7 +91,7 @@ routing key as your hub does for other node-bound work.
 {"id": "inbox-triage-hourly", "title": "[Inbox] hourly triage",
  "schedule": {"every": "1h"}, "catch_up": "latest",
  "payload": {"type": "inbox_triage", "task_class": "agent",
-             "inbox_config": "/path/on/kijiji/inbox.yaml"}}
+             "inbox_config": "/path/on/node/inbox.yaml"}}
 ```
 
 `catch_up: latest` matters: after downtime the hub spawns one bead, not a backlog. Each
