@@ -1,0 +1,25 @@
+# UNVERIFIED — fill tool names from claude mcp list + a headless probe.
+# Placeholder jira feed profile (issues and comments). It does NOT load until allowed_tools is
+# filled with explicit full names (mcp__<server>__<tool>, no wildcards, no
+# write verbs) and denied_tools lists the server's write tools.
+name: jira-example
+kind: jira
+workdir: ~/feeds/jira-example         # directory containing the .envrc
+mcp_server: "<server as shown by claude mcp list>"
+data_class: CONFIDENTIAL
+max_turns: 12
+refresh_hint: "Re-authenticate the jira MCP in a claude session in the workdir (/mcp)."
+allowed_tools: []   # UNVERIFIED: read-only tools only
+denied_tools: []    # UNVERIFIED: every write tool the server exposes
+output_schema:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        required: [source, summary]
+        properties:
+          source: {type: string}
+          summary: {type: string}
