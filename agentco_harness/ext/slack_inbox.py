@@ -34,6 +34,7 @@ Registered with ``register_inbox_adapter("slack", ...)`` at import time.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from decimal import Decimal, InvalidOperation
@@ -185,7 +186,8 @@ class SlackInboxAdapter:
         if feed_run is None:
             if profile is None:
                 raise ValueError("provide feed_run or a FeedProfile")
-            feed_run = lambda prompt: run_feed(profile, prompt)  # noqa: E731
+            _p = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)  # adapter owns its contract
+            feed_run = lambda prompt: run_feed(_p, prompt)  # noqa: E731
         self._user_id = _check_id(user_id, "user id")
         self._allowed: set[str] = set(allowlist or [])
         self._run = feed_run

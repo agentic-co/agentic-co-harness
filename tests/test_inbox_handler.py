@@ -381,3 +381,20 @@ def test_config_requires_private_fields_and_validates():
                                  "output_dir": "o", "working_hours": {"days": ["funday"]}})
     c = H.InboxConfig.from_dict({"user_id": ME, "allowlist": ["C1"], "feed_profile": "p", "output_dir": "o"})
     assert c.budget_seconds == 720 and c.hours.start == "08:00" and c.hours.days == ("mon", "tue", "wed", "thu", "fri")
+
+
+def test_shipped_slack_template_schema_is_replaced_by_adapter_contract(monkeypatch):
+    """The template's example schema must never gate real adapter rows."""
+    import dataclasses
+    from agentco_harness.ext.slack_inbox import OUTPUT_SCHEMA, SlackInboxAdapter
+    from agentco_harness.feeds import load_profile
+    from agentco_harness.feeds.profile import TEMPLATES_DIR
+    import agentco_harness.ext.slack_inbox as si
+
+    seen = {}
+    monkeypatch.setattr(si, "run_feed", lambda p, prompt: seen.setdefault("schema", p.output_schema))
+    prof = load_profile(TEMPLATES_DIR / "slack.yaml")
+    assert prof.output_schema != OUTPUT_SCHEMA
+    ad = SlackInboxAdapter(user_id="U0TEST000", allowlist=["C0TEST000"], profile=prof)
+    ad._run("x")
+    assert seen.get("schema") == OUTPUT_SCHEMA
