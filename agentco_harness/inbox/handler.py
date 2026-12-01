@@ -47,6 +47,8 @@ SCHEDULE_ID = "inbox_triage_run"  # run-level heartbeat subject (the hub's recur
 CONFIG_ENV = "AGENTIC_CO_INBOX_CONFIG"
 DEFAULT_BUDGET_SECONDS = 12 * 60
 DEFAULT_SILENT_PERIODS = 3
+DEFAULT_LOOKBACK_HOURS = 24.0
+DEFAULT_LABEL_BATCH = 15
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -97,6 +99,8 @@ class InboxConfig:
     max_pings_per_run: int = 5
     urgent: Mapping[str, Any] = field(default_factory=dict)
     silent_periods: int = DEFAULT_SILENT_PERIODS
+    initial_lookback_hours: float = DEFAULT_LOOKBACK_HOURS
+    label_batch_size: int = DEFAULT_LABEL_BATCH
 
     @property
     def state_path(self) -> Path:
@@ -126,7 +130,15 @@ class InboxConfig:
             raise InboxConfigError("time_budget_minutes must be a number") from None
         if budget <= 0:
             raise InboxConfigError("time_budget_minutes must be positive")
+        try:
+            lookback = float(raw.get("initial_lookback_hours", DEFAULT_LOOKBACK_HOURS))
+            label_batch = int(raw.get("label_batch_size", DEFAULT_LABEL_BATCH))
+        except (TypeError, ValueError):
+            raise InboxConfigError("initial_lookback_hours/label_batch_size must be numbers") from None
+        if lookback <= 0 or label_batch < 1:
+            raise InboxConfigError("initial_lookback_hours and label_batch_size must be positive")
         return cls(
+            initial_lookback_hours=lookback, label_batch_size=label_batch,
             user_id=str(raw["user_id"]),
             allowlist=tuple(str(c) for c in raw["allowlist"]),
             feed_profile=str(Path(str(raw["feed_profile"])).expanduser()),
@@ -200,6 +212,26 @@ def silent_gap(
 
 
 # -- labeller ---------------------------------------------------------------------
+
+
+LABELLER_SCHEMA: dict = {
+    "type": "object",
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["key", "label", "reason"],
+                "properties": {
+                    "key": {"type": "string"},
+                    "label": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+            },
+        },
+    },
+}
 
 
 def feed_labeller(feed_run: Callable[[str], Any]) -> Callable[[list[dict[str, str]]], list[dict]]:
@@ -283,6 +315,7 @@ def run_inbox_triage(
     clock: Callable[[], float] = time.monotonic,
     feed_run: Callable[[str], Any] | None = None,
     labeller: Callable | None = None,
+    run_cmd: Callable | None = None,
     adapter: Any | None = None,
     preflight_fn: Callable[..., Any] = preflight,
     notifier: UrgentNotifier | None = None,
@@ -333,17 +366,25 @@ def run_inbox_triage(
         return fail("preflight", pf.notice())
 
     wm = WatermarkStore(state / "watermarks.json")
+    label_run = feed_run
     if feed_run is None:
         from ..ext.slack_inbox import OUTPUT_SCHEMA
 
-        _p = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)  # template schema is only an example
-        feed_run = lambda prompt: run_feed(_p, prompt, do_preflight=False)  # noqa: E731
+        # The shipped template schema is only an example, and the adapter and the
+        # labeller answer in different shapes, so each gets its own bound profile.
+        _kw = {"run_cmd": run_cmd} if run_cmd is not None else {}
+        _pa = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)
+        _pl = dataclasses.replace(profile, output_schema=LABELLER_SCHEMA)
+        feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, **_kw)  # noqa: E731
+        label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, **_kw)  # noqa: E731
     if adapter is None:
         from ..ext.slack_inbox import build_adapter
 
         adapter = build_adapter(
             user_id=config.user_id, allowlist=list(config.allowlist), feed_run=feed_run,
             watermarks=wm, workspace_base_url=config.workspace_base_url,
+            initial_lookback_hours=config.initial_lookback_hours,
+            clock=lambda: now.timestamp(),
         )
     ledger = OpenLoopLedger(state, clock=lambda: now)
 
@@ -404,9 +445,10 @@ def run_inbox_triage(
     tconf = TriageConfig(
         me=config.user_id, keywords=config.keywords,
         tracked_threads=frozenset(l.container for l in ledger.open_items()),
+        batch_size=config.label_batch_size,
     )
     if labeller is None:
-        labeller = feed_labeller(feed_run)
+        labeller = feed_labeller(label_run)
     try:
         results = triage_fn(others, tconf, labeller, agent=config.triage_agent,
                             **dict(triage_kwargs or {})) if others else []

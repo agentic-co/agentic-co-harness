@@ -118,7 +118,7 @@ def _classify_batch(
         elif k in valid:
             label, reason = valid[k]
             if fl and label == "noise":
-                label, reason = "needs_reply", f"floor:{fl}; labeller said noise"
+                label, reason = "needs_reply", f"floor:{fl} (labeller disagreed)"
         elif fl:
             label, reason = _fallback(it, fl)
         else:

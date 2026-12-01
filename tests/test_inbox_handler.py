@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,7 +48,7 @@ class Env:
             "output_dir": str(tmp_path / "vault"), "state_dir": str(tmp_path / "state"),
             "workspace_base_url": "https://example.test",
             "working_hours": {"always": True}, "sweep_mentions": False,
-            "keywords": ["outage"],
+            "keywords": ["outage"], "initial_lookback_hours": 1e6,  # fixtures use old ts
         }
         raw.update(cfg)
         self.config = H.InboxConfig.from_dict(raw)
@@ -198,7 +199,7 @@ def test_urgent_ping_is_sent_after_commit_and_is_content_free(env):
     assert SECRET not in blob and "someone wants an answer" not in blob
     p = env.sent[0]
     assert p["kind"] == "urgent_item" and p["container_id"] == "C1"
-    assert p["permalink"] == "https://example.test/p1" and p["reason"] == "mention"
+    assert p["permalink"] == "https://example.test/archives/C1/p17000000101" and p["reason"] == "mention"
     assert set(p) <= {"kind", "count", "container_id", "permalink", "item_key", "reason"}
 
 
@@ -370,7 +371,7 @@ def _raw(env: Env) -> dict:
     c = env.config
     return {"user_id": c.user_id, "allowlist": list(c.allowlist), "feed_profile": c.feed_profile,
             "output_dir": c.output_dir, "state_dir": c.state_dir, "working_hours": {"always": True},
-            "sweep_mentions": False}
+            "sweep_mentions": False, "initial_lookback_hours": 1e6}
 
 
 def test_config_requires_private_fields_and_validates():
@@ -398,3 +399,77 @@ def test_shipped_slack_template_schema_is_replaced_by_adapter_contract(monkeypat
     ad = SlackInboxAdapter(user_id="U0TEST000", allowlist=["C0TEST000"], profile=prof)
     ad._run("x")
     assert seen.get("schema") == OUTPUT_SCHEMA
+
+
+# -- real schemas through the real runner (only the subprocess stubbed) ---------------
+
+
+def _real_cmd(rows_by_chan, label_calls):
+    """Subprocess stub: answers the adapter with raw rows and the labeller with labels."""
+    def run(argv, **kw):
+        if argv[-2:] == ["mcp", "list"]:
+            return subprocess.CompletedProcess([], 0, "plugin:slack:slack: https://x - ✓ Connected\n", "")
+        prompt = kw.get("input", "")
+        if "You label chat messages" in prompt:
+            keys = re.findall(r'"key": "([^"]+)"', prompt)
+            label_calls.append(len(keys))
+            data = {"items": [{"key": json.loads(f'"{k}"'), "label": "needs_reply", "reason": "paraphrase"} for k in keys]}
+        else:
+            m = re.search(r"channel_id\): (\w+)", prompt)
+            data = {"items": list(rows_by_chan.get(m.group(1) if m else "", [])), "next_cursor": None}
+        return subprocess.CompletedProcess([], 0, json.dumps({"is_error": False, "structured_output": data}), "")
+    return run
+
+
+def test_real_schemas_real_runner_labeller_does_not_fail(tmp_path):
+    rows = {"C1": [{"id": f"1700000{i:03d}.1", "author": "U9", "ts": f"1700000{i:03d}.1",
+                    "permalink": "https://other.host/x", "text": f"plain {i}"} for i in range(1, 8)]}
+    e = Env(tmp_path, label_batch_size=3)
+    calls: list[int] = []
+    res = H.run_inbox_triage(
+        type("B", (), {"id": "ac-test"})(), e.config, tasks_path=e.tasks, now=NOW,
+        preflight_fn=lambda profile: PreflightOk(server="s"), notifier=Env.Notifier(e.sent),
+        run_cmd=_real_cmd(rows, calls), triage_kwargs={"routes": ROUTES})
+    assert res.status == "ok" and res.counts["items"] == 7
+    assert calls == [3, 3, 1]  # batched, one call each
+    # a failed labeller would yield unclassified, never needs_reply
+    assert res.counts["needs_reply"] == 7
+    assert "labeller failed" not in e.brief_text()
+    links = {i.permalink for i in H.OpenLoopLedger(e.config.state_path).open_items()}
+    assert all(not l or l.startswith("https://example.test/archives/") for l in links)
+
+
+def test_partial_labeller_failure_degrades_only_that_batch(tmp_path):
+    rows = {"C1": [{"id": f"1700000{i:03d}.1", "author": "U9", "ts": f"1700000{i:03d}.1",
+                    "permalink": "", "text": f"plain {i}"} for i in range(1, 5)]}
+    e = Env(tmp_path, label_batch_size=2)
+    calls: list[int] = []
+    good = _real_cmd(rows, calls)
+
+    def flaky(argv, **kw):
+        if "You label chat messages" in kw.get("input", "") and len(calls) == 1:
+            calls.append(0)
+            return subprocess.CompletedProcess([], 0, json.dumps({"is_error": False, "result": "no json"}), "")
+        return good(argv, **kw)
+
+    res = H.run_inbox_triage(
+        type("B", (), {"id": "ac-test"})(), e.config, tasks_path=e.tasks, now=NOW,
+        preflight_fn=lambda profile: PreflightOk(server="s"), notifier=Env.Notifier(e.sent),
+        run_cmd=flaky, triage_kwargs={"routes": ROUTES})
+    assert res.status == "ok"
+    assert e.brief_text().count("labeller failed") == 2  # only the second batch
+
+
+def test_initial_lookback_config_default_and_validation():
+    base = {"user_id": ME, "allowlist": ["C1"], "feed_profile": "p", "output_dir": "o"}
+    assert H.InboxConfig.from_dict(base).initial_lookback_hours == 24
+    with pytest.raises(H.InboxConfigError):
+        H.InboxConfig.from_dict({**base, "initial_lookback_hours": 0})
+
+
+def test_handler_passes_the_lookback_to_the_adapter(tmp_path):
+    e = Env(tmp_path, initial_lookback_hours=24)
+    e.rows = {"C1": [], "C2": []}
+    e.run()
+    now = NOW.timestamp()
+    assert any(f"oldest={now - 86400:.6f}" in c for c in e.calls)

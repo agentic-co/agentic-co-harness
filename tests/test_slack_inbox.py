@@ -231,10 +231,33 @@ def test_permalink_built_from_base_url_and_thread_form():
         f"{BASE}/archives/C1/p1700000009000100?thread_ts=1700000000.123456&cid=C1")
 
 
-def test_model_permalink_kept_and_absent_base_url_gives_empty():
-    assert fetch_one(row("1.1", permalink="x://given"),
-                     workspace_base_url=BASE).permalink == "x://given"
+def test_base_url_always_wins_over_the_model_permalink():
+    it = fetch_one(row("1.1", permalink="https://ws.enterprise.slack.com/archives/C1/p11"),
+                   workspace_base_url=BASE)
+    assert it.permalink == f"{BASE}/archives/C1/p11"
+
+
+def test_model_permalink_kept_only_without_base_url():
+    assert fetch_one(row("1.1", permalink="x://given")).permalink == "x://given"
     assert fetch_one(row("1.2", permalink="")).permalink == ""
+
+
+def test_first_run_lookback_floors_the_oldest_ts_but_a_watermark_wins():
+    now = 1_700_000_000.0
+    stub = Stub(ok([]), ok([]), ok([]))
+    a = make(stub, clock=lambda: now, initial_lookback_hours=24)
+    a.fetch(Container("C1", "channel"), None)
+    assert f"oldest={now - 86400:.6f}" in stub.prompts[0]
+    a.fetch(Container("C1", "channel"), "1.5")  # watermark: no floor applied
+    assert "oldest=1.5" in stub.prompts[1]
+    a.sweep_mentions()
+    assert f"after={int(now - 86400)}" in stub.prompts[2]
+
+
+def test_no_lookback_configured_keeps_old_behaviour():
+    stub = Stub(ok([]))
+    make(stub).fetch(Container("C1", "channel"), None)
+    assert "oldest=0" in stub.prompts[0]
 
 
 def test_dedupe_key_and_prompts_have_no_model_judgement():
