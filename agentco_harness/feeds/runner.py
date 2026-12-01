@@ -47,23 +47,31 @@ def build_command(profile: FeedProfile) -> list[str]:
     ]
 
 
+_PY_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
+             "null": type(None)}
+
+
+def _type_ok(t: str, value: Any) -> bool:
+    """One JSON-schema type name against a value. Unknown names pass (not our job)."""
+    if t in _PY_TYPES:
+        if t in ("object", "array", "string") and isinstance(value, bool):
+            return False
+        return isinstance(value, _PY_TYPES[t])
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if t == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return True
+
+
 def _check(schema: dict, value: Any, path: str = "$") -> str | None:
     """Minimal JSON-schema subset: type, required, properties, items, enum."""
     t = schema.get("type")
-    types = {"object": dict, "array": list, "string": str, "boolean": bool,
-             "null": type(None)}
-    if t in types:
-        ok = isinstance(value, types[t])
-        if t in ("object", "array", "string") and isinstance(value, bool):
-            ok = False
-        if not ok:
-            return f"{path}: expected {t}"
-    elif t == "integer":
-        if isinstance(value, bool) or not isinstance(value, int):
-            return f"{path}: expected integer"
-    elif t == "number":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return f"{path}: expected number"
+    if isinstance(t, list):  # JSON-schema union, e.g. ["string", "null"]
+        if t and not any(_type_ok(x, value) for x in t if isinstance(x, str)):
+            return f"{path}: expected one of {'/'.join(map(str, t))}"
+    elif isinstance(t, str) and not _type_ok(t, value):
+        return f"{path}: expected {t}"
     if "enum" in schema and value not in schema["enum"]:
         return f"{path}: not in enum"
     if isinstance(value, dict):
@@ -93,7 +101,19 @@ def _extract(envelope: dict) -> Any:
         raise ValueError("no result in output")
     text = res.strip()
     m = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.S)
-    return json.loads(m.group(1) if m else text)
+    if m:
+        return json.loads(m.group(1))
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # Last resort: the first JSON object embedded in prose or a fenced block.
+        dec, i = json.JSONDecoder(), 0
+        while (i := text.find("{", i)) != -1:
+            try:
+                return dec.raw_decode(text[i:])[0]
+            except json.JSONDecodeError:
+                i += 1
+        raise
 
 
 def run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable = default_run,
@@ -122,7 +142,10 @@ def run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable = default_run,
         data = _extract(envelope)
     except (ValueError, json.JSONDecodeError) as e:
         return FeedFailure("result is not valid JSON", str(e))
-    err = _check(profile.output_schema, data)
+    try:
+        err = _check(profile.output_schema, data)
+    except Exception as e:  # a validator bug must fail loudly, never raise or pass
+        return FeedFailure("output_schema check crashed", f"{type(e).__name__}: {e}")
     if err:
         return FeedFailure("result violates output_schema", err)
     return FeedResult(data=data, raw=envelope)

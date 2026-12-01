@@ -131,6 +131,7 @@ class SlackInboxAdapter:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
         max_pages: int = 10,
+        page_size: int = 30,
         thread_ttl_days: int = THREAD_TTL_DAYS,
     ) -> None:
         if feed_run is None:
@@ -144,6 +145,10 @@ class SlackInboxAdapter:
         self._sleep = sleep
         self._clock = clock
         self._max_pages = max_pages
+        # Small pages: every message is copied through the model, so a big page is
+        # slow and can truncate the JSON at the output limit. The watermark makes
+        # the next page cheap.
+        self._page_size = max(1, int(page_size))
         self._ttl = thread_ttl_days * 86400
         self._high: dict[tuple[str, str | None], Decimal] = {}
 
@@ -333,30 +338,37 @@ class SlackInboxAdapter:
             f"{_PREAMBLE}\n\nTask: read ONE Slack conversation using the read-only "
             f"channel/DM history tool. conversation id (channel_id): {cid}. "
             f"Only messages with ts strictly greater than {eff} (oldest={eff}, "
-            f"exclusive); limit 100 per page, oldest-first. "
+            f"exclusive); limit={self._page_size} per page. The tool returns NEWEST-first; "
+            f"the next page cursor is its next_cursor field, passed back as cursor. "
             f"{self._page_clause(page)}"
             f"For each message set mentions_me=true if it mentions user id "
             f"{self._user_id}; set is_dm=true if the conversation is a direct message. "
-            "Include the message permalink. Do not read any other conversation."
+            "Set permalink to the message permalink if the tool returns one, "
+            "otherwise to an empty string (do not invent one). "
+            "Do not read any other conversation."
         )
 
     def _thread_prompt(self, cid: str, tts: str, eff: Decimal, page: str | None) -> str:
         return (
             f"{_PREAMBLE}\n\nTask: read replies of ONE Slack thread using the "
             f"read-only thread replies tool. conversation id (channel_id): {cid}; "
-            f"thread_ts: {tts}. Only replies with ts strictly greater than {eff} "
-            f"(oldest={eff}, exclusive). {self._page_clause(page)}"
+            f"message_ts (the thread's parent message ts): {tts}. Only replies with "
+            f"ts strictly greater than {eff} (oldest={eff}, exclusive). "
+            f"{self._page_clause(page)}"
             f"Set mentions_me=true where a reply mentions user id {self._user_id}. "
-            "Include permalinks and thread_ts. Do not read any other conversation."
+            "Set thread_ts on every item; set permalink if the tool returns one, "
+            "otherwise an empty string. Do not read any other conversation."
         )
 
     def _search_prompt(self, eff: Decimal) -> str:
         return (
             f"{_PREAMBLE}\n\nTask: make exactly ONE call to the read-only message "
             f"search tool with query: <@{self._user_id}> (mentions of that user id), "
-            f"sorted newest first, count 50. Keep only results with ts strictly "
-            f"greater than {eff}. For each result set `channel` to its conversation "
-            f"id, mentions_me=true, and is_dm accordingly. Include permalinks."
+            f"limit=20 (the maximum), sort=timestamp, sort_dir=desc, and "
+            f"after={int(eff)} (Unix seconds, NOT Slack ts format). Keep only "
+            f"results with ts strictly greater than {eff}. For each result set "
+            f"`channel` to its conversation id, mentions_me=true, and is_dm "
+            f"accordingly. Set permalink if returned, otherwise an empty string."
         )
 
     @staticmethod
