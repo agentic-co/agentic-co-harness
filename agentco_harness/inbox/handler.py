@@ -22,6 +22,7 @@ Result payloads carry counts and codes only, never message text.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import time
@@ -333,7 +334,10 @@ def run_inbox_triage(
 
     wm = WatermarkStore(state / "watermarks.json")
     if feed_run is None:
-        feed_run = lambda prompt: run_feed(profile, prompt, do_preflight=False)  # noqa: E731
+        from ..ext.slack_inbox import OUTPUT_SCHEMA
+
+        _p = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)  # template schema is only an example
+        feed_run = lambda prompt: run_feed(_p, prompt, do_preflight=False)  # noqa: E731
     if adapter is None:
         from ..ext.slack_inbox import build_adapter
 
