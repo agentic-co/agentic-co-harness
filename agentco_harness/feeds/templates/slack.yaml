@@ -1,0 +1,47 @@
+# Slack feed profile (read-only). Plugin-provided MCP, so it works under a
+# Bedrock-bound config dir too (claude.ai connectors would not).
+name: slack-example
+kind: slack
+workdir: ~/feeds/slack-example      # directory containing the .envrc
+mcp_server: plugin:slack:slack      # as shown by `claude mcp list`
+data_class: CONFIDENTIAL
+max_turns: 12
+refresh_hint: "Open a claude session in the workdir and run /mcp to re-authenticate Slack."
+allowed_tools:
+  - mcp__plugin_slack_slack__slack_read_channel
+  - mcp__plugin_slack_slack__slack_read_thread
+  - mcp__plugin_slack_slack__slack_search_public_and_private
+  - mcp__plugin_slack_slack__slack_search_public
+  - mcp__plugin_slack_slack__slack_list_user_channels
+  - mcp__plugin_slack_slack__slack_search_channels
+  - mcp__plugin_slack_slack__slack_search_users
+  - mcp__plugin_slack_slack__slack_read_user_profile
+denied_tools:
+  - mcp__plugin_slack_slack__slack_send_message
+  - mcp__plugin_slack_slack__slack_send_message_draft
+  - mcp__plugin_slack_slack__slack_schedule_message
+  - mcp__plugin_slack_slack__slack_add_reaction
+  - mcp__plugin_slack_slack__slack_create_canvas
+  - mcp__plugin_slack_slack__slack_update_canvas
+  - mcp__plugin_slack_slack__slack_create_conversation
+  - mcp__plugin_slack_slack__slack_create_list
+  - mcp__plugin_slack_slack__slack_add_list_record
+  - mcp__plugin_slack_slack__slack_add_list_comment
+  - mcp__plugin_slack_slack__slack_update_list
+  - mcp__plugin_slack_slack__slack_update_list_record
+  - mcp__plugin_slack_slack__slack_update_list_comment
+  - mcp__plugin_slack_slack__slack_get_file_upload_url
+  - mcp__plugin_slack_slack__slack_complete_file_upload
+output_schema:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        required: [source, summary]
+        properties:
+          source: {type: string}
+          summary: {type: string}
+          needs_reply: {type: boolean}
