@@ -25,6 +25,10 @@ Code: `agentco_harness/inbox/handler.py` (run + cycle handler),
 
 The bead result is counts and codes only, never message text.
 
+Two sources share all of this: `source: slack` (default) and `source: jira`. The key picks
+the adapter from the inbox-adapter registry through `handler.build_inbox_adapter`; nothing
+else in the handler changes. Watermarks are stored per source (`jira` + filter id).
+
 ## Node config (private, never in the repo)
 
 A YAML file on the node, named by the bead's `metadata.inbox_config` or the env var
@@ -115,3 +119,43 @@ The profile's `output_schema` must accept the adapter's contract
 optional `next_cursor`) and the labeller's `items[]` of `key, label, reason`. The shipped
 `templates/slack.yaml` schema (`source, summary`) does not match either; adjust it in your
 private copy.
+
+## Jira source
+
+Same run, same brief, same ledger, watermarks and pings. Only the feed profile (Atlassian
+tool list, see `docs/feeds.md`) and the adapter (`ext/jira_inbox.py`) differ. Private node
+config (names are examples):
+
+```yaml
+source: jira
+user_id: <your Atlassian accountId>   # from mcp__atlassian__atlassianUserInfo
+workspace_base_url: https://<site>.atlassian.net
+jql_filters:                          # these are the containers; their ids are the allowlist
+  - id: mine
+    jql: assignee = currentUser() OR reporter = currentUser() OR comment ~ currentUser()
+feed_profile: /abs/path/jira-profile.yaml   # workdir ABSOLUTE (a literal ~ is not expanded)
+output_dir: /abs/path/inbox-jira
+working_hours: {days: [mon, tue, wed, thu, fri], start: "04:00", end: "20:00", timezone: America/Sao_Paulo}
+sweep_mentions: false                 # there is no Jira mentions sweep
+```
+
+How it maps (all in code, the model only copies rows):
+
+- Containers are the JQL filters. The adapter appends `AND updated >= -Nm ORDER BY updated ASC`
+  (a relative window, so no user-timezone or minute-granularity surprises) and then applies the
+  exact `ts > watermark` filter itself. Do not put `ORDER BY` in a filter (rejected).
+- Items are comments (`ts` = created) and issue updates (`ts` = `updated`), as epoch seconds so
+  watermarks, dedupe and brief ages work as for Slack. An issue update that is explained by a new
+  comment on the same issue (within 60 s) is dropped; the comment is the item.
+- `addressed_to_me` = the account id appears in the text or in the mention ids the run copied,
+  OR the issue is assigned to / reported by the user (compared here). The model's own opinion
+  is never read. Own items are never addressed and never triaged. Addressed items get
+  `strict` retention, others `standard`.
+- Permalink = `workspace_base_url` + `/browse/KEY-1` (+ `?focusedCommentId=ID`), always built
+  here; dedupe key `KEY:comment-id` or `KEY:updated-ts`.
+- Stage-then-commit watermark, rate-limit retry-once, no text in logs or errors: as Slack.
+
+Caveats: an issue update carries no author and no diff (the search cannot say who or what
+changed), so it appears as author `Jira` with the summary as text. Open loops cannot follow a
+reply (the ledger's thread key is the item ts, not the issue), so a Jira loop is never closed by
+your own reply; it expires after 14 days. The brief shows the commenter's display name, not an id.

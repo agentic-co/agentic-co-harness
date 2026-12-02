@@ -123,7 +123,9 @@ def run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable = default_run,
         if isinstance(pf, PreflightFailure):
             return pf
     try:
-        cp = run_cmd(build_command(profile), input=prompt, timeout=timeout)
+        # cwd = workdir: `direnv exec` does not chdir, and claude scopes some MCP servers
+        # (local scope, e.g. Atlassian) to the project path it is launched from.
+        cp = run_cmd(build_command(profile), input=prompt, timeout=timeout, cwd=profile.workdir)
     except subprocess.TimeoutExpired:
         return FeedFailure("claude run timed out")
     except OSError as e:

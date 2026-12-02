@@ -473,3 +473,64 @@ def test_handler_passes_the_lookback_to_the_adapter(tmp_path):
     e.run()
     now = NOW.timestamp()
     assert any(f"oldest={now - 86400:.6f}" in c for c in e.calls)
+
+
+# -- source selection (slack default, jira by config) ------------------------------------
+
+
+JIRA_FILTERS = [{"id": "mine", "jql": "assignee = currentUser()"}]
+
+
+def _jira_env(tmp_path, **cfg):
+    e = Env(tmp_path, source="jira", jql_filters=JIRA_FILTERS, allowlist=["ignored"],
+            workspace_base_url="https://example.invalid", **cfg)
+    iso = datetime.fromtimestamp(NOW.timestamp() - 120, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    row = {"kind": "comment", "key": "ABC-7", "id": "1", "comment_id": "55", "author": "Alex Example",
+           "author_id": "acct:other", "ts": iso, "text": SECRET, "assignee_id": ME}
+
+    def feed(prompt):
+        e.calls.append(prompt)
+        return FeedResult(data={"items": [row] if "jql (exact" in prompt else [], "next_cursor": None})
+
+    e.feed = feed
+    return e
+
+
+def test_config_source_defaults_to_slack_and_validates(tmp_path):
+    assert Env(tmp_path).config.source == "slack"
+    with pytest.raises(H.InboxConfigError, match="source"):
+        Env(tmp_path, source="teams")
+    with pytest.raises(H.InboxConfigError, match="jql_filters"):
+        Env(tmp_path, source="jira")
+    with pytest.raises(H.InboxConfigError, match="jql_filters"):
+        Env(tmp_path, source="jira", jql_filters=[{"id": "x"}])
+
+
+def test_jira_config_derives_allowlist_from_filters(tmp_path):
+    e = _jira_env(tmp_path)
+    assert e.config.source == "jira" and e.config.allowlist == ("mine",)
+    assert e.config.jql_filters == (("mine", "assignee = currentUser()"),)
+
+
+def test_builder_selects_adapter_by_source(tmp_path):
+    from agentco_harness.ext import jira_inbox, slack_inbox
+
+    wm = WatermarkStore(tmp_path / "wm.json")
+    j = H.build_inbox_adapter(_jira_env(tmp_path / "j").config, lambda p: None, wm, NOW)
+    s = H.build_inbox_adapter(Env(tmp_path / "s").config, lambda p: None, wm, NOW)
+    assert isinstance(j, jira_inbox.JiraInboxAdapter) and isinstance(s, slack_inbox.SlackInboxAdapter)
+
+
+def test_handler_runs_jira_end_to_end(tmp_path):
+    e = _jira_env(tmp_path)
+    res = e.run()
+    assert res.status == "ok", res
+    assert res.counts["containers_fetched"] == 1 and res.counts["items"] == 1
+    assert res.counts["needs_reply"] == 1
+    brief = e.brief_text()
+    assert "https://example.invalid/browse/ABC-7?focusedCommentId=55" in brief and SECRET not in brief
+    assert any("jql (exact" in c for c in e.calls)
+    # watermark is stored under the jira source and committed after the brief
+    assert e.wm().get("jira", "mine") and e.wm().get("slack", "mine") is None
+    again = e.run(now=datetime(2026, 12, 1, 15, 30, tzinfo=timezone.utc))
+    assert again.counts["items"] == 0  # same item is not returned twice

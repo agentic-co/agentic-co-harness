@@ -10,7 +10,7 @@ Azure DevOps (messages, email, tasks) all use the same mechanism; only the
 profile's tool lists differ.
 
 Code: `agentco_harness/feeds/` (`profile.py`, `preflight.py`, `runner.py`,
-`templates/*.yaml`). Only the Slack template ships verified; the others are
+`templates/*.yaml`). The Slack and Jira templates ship verified; the others are
 placeholders that refuse to load until filled.
 
 ## Adding a connection
@@ -25,6 +25,39 @@ placeholders that refuse to load until filled.
 5. Fill `allowed_tools` (read-only, explicit, full `mcp__<server>__<tool>` names) and
    `denied_tools` (every write tool the server exposes).
 6. Load the profile (`load_profile`) and run `preflight`; fix whatever it reports.
+
+## Jira (verified 2026-12-01)
+
+Server: the Atlassian remote MCP (`https://mcp.atlassian.com/v2/mcp`), shown by
+`claude mcp list` as `atlassian`. It exposes 19 tools; the template allows five, all read:
+
+| tool | use |
+|------|-----|
+| `mcp__atlassian__atlassianUserInfo` | the user's accountId |
+| `mcp__atlassian__getAccessibleAtlassianResources` | cloudId and site URL (for `workspace_base_url`) |
+| `mcp__atlassian__searchJiraIssuesUsingJql` | the filter search (`jql`, `fields`, `maxResults`, `nextPageToken`, `responseContentFormat`) |
+| `mcp__atlassian__getJiraIssue` | one issue (allowed, unused by the adapter today) |
+| `mcp__atlassian__listJiraIssueComments` | comments when the search result truncates them |
+
+Denied by name: `addOrEditJiraIssueComment`, `createJiraIssue`, `editJiraIssue`,
+`transitionJiraIssue`, `createConfluenceContent`, `updateConfluenceContent`,
+`executeWrite`, `executeDestructive`, plus `executeRead`, `discover`, `search`,
+`searchConfluence`, `getConfluenceContent` (the generic gateways run arbitrary named
+operations; the rest are out of scope). There is no "list projects" tool outside the
+`executeRead` gateway, so projects are not listed.
+
+Caveats found live:
+
+- **Atlassian is project-scoped.** In the `kijiji` config dir the `atlassian` server lives
+  under `projects[<workdir>]` in `.claude.json`, so it exists only when `claude` is launched
+  *from* the workdir. `direnv exec <dir>` does not chdir. The runner and preflight therefore
+  pass `cwd=profile.workdir` to every subprocess. From any other cwd the run finds no
+  `mcp__atlassian__*` tools and the model reaches for a `mcp__plugin_atlassian_*` name that is
+  not allowlisted (an empty, apparently successful result). Slack is user-level and unaffected.
+- `listJiraIssueComments` trips the write-verb guard ("comment"); the template carries a
+  reasoned `write_allowed_ack` for exactly that tool.
+- The Jira run is slower than Slack (a search plus embedded comments for every issue);
+  set `max_turns` to about 30 in your private profile and keep filters narrow.
 
 ## What validation refuses
 

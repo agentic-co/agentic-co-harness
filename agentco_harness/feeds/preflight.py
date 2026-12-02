@@ -47,7 +47,7 @@ def _fail(profile: FeedProfile, reason: str, detail: str = "") -> PreflightFailu
 
 def preflight(profile: FeedProfile, run_cmd: RunCmd = default_run) -> PreflightOk | PreflightFailure:
     try:
-        cp = run_cmd(preflight_command(profile), timeout=60)
+        cp = run_cmd(preflight_command(profile), timeout=60, cwd=profile.workdir)
     except subprocess.TimeoutExpired:
         return _fail(profile, "claude mcp list timed out")
     except OSError as e:

@@ -49,6 +49,7 @@ DEFAULT_BUDGET_SECONDS = 12 * 60
 DEFAULT_SILENT_PERIODS = 3
 DEFAULT_LOOKBACK_HOURS = 24.0
 DEFAULT_LABEL_BATCH = 15
+SOURCES = ("slack", "jira")
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -88,6 +89,8 @@ class InboxConfig:
     allowlist: tuple[str, ...]
     feed_profile: str
     output_dir: str
+    source: str = "slack"  # which registered inbox adapter reads the feed: slack | jira
+    jql_filters: tuple[tuple[str, str], ...] = ()  # jira only: (filter id, jql); ids become the allowlist
     state_dir: str = ""
     workspace_base_url: str = ""
     keywords: tuple[str, ...] = ()
@@ -110,6 +113,18 @@ class InboxConfig:
     def from_dict(cls, raw: Mapping[str, Any]) -> "InboxConfig":
         if not isinstance(raw, Mapping):
             raise InboxConfigError("inbox config must be a mapping")
+        source = str(raw.get("source", "slack")).lower()
+        if source not in SOURCES:
+            raise InboxConfigError(f"inbox config source must be one of {SOURCES}")
+        filters: tuple[tuple[str, str], ...] = ()
+        if source == "jira":
+            rows = raw.get("jql_filters")
+            if not isinstance(rows, (list, tuple)) or not rows or not all(
+                isinstance(r, Mapping) and r.get("id") and r.get("jql") for r in rows
+            ):
+                raise InboxConfigError("jira inbox config needs jql_filters: [{id, jql}]")
+            filters = tuple((str(r["id"]), str(r["jql"])) for r in rows)
+            raw = {**raw, "allowlist": [f[0] for f in filters]}
         for req in ("user_id", "allowlist", "feed_profile", "output_dir"):
             if not raw.get(req):
                 raise InboxConfigError(f"inbox config missing: {req}")
@@ -138,6 +153,7 @@ class InboxConfig:
         if lookback <= 0 or label_batch < 1:
             raise InboxConfigError("initial_lookback_hours and label_batch_size must be positive")
         return cls(
+            source=source, jql_filters=filters,
             initial_lookback_hours=lookback, label_batch_size=label_batch,
             user_id=str(raw["user_id"]),
             allowlist=tuple(str(c) for c in raw["allowlist"]),
@@ -306,6 +322,28 @@ def _entries(items: Sequence[InboxItem], results: Sequence[TriageResult]) -> lis
     return out
 
 
+def _adapter_module(source: str) -> Any:
+    """The ext module that owns ``source``'s adapter and output contract."""
+    import importlib
+
+    return importlib.import_module(f"..ext.{source}_inbox", __package__)
+
+
+def build_inbox_adapter(
+    config: InboxConfig, feed_run: Callable[[str], Any], wm: WatermarkStore, now: datetime
+) -> Any:
+    """The adapter for ``config.source``. Only the source-specific kwargs differ."""
+    kw: dict[str, Any] = dict(
+        user_id=config.user_id, allowlist=list(config.allowlist), feed_run=feed_run,
+        watermarks=wm, workspace_base_url=config.workspace_base_url,
+        initial_lookback_hours=config.initial_lookback_hours,
+        clock=lambda: now.timestamp(),
+    )
+    if config.source == "jira":
+        kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
+    return _adapter_module(config.source).build_adapter(**kw)
+
+
 def run_inbox_triage(
     bead: Any,
     config: InboxConfig,
@@ -368,7 +406,7 @@ def run_inbox_triage(
     wm = WatermarkStore(state / "watermarks.json")
     label_run = feed_run
     if feed_run is None:
-        from ..ext.slack_inbox import OUTPUT_SCHEMA
+        OUTPUT_SCHEMA = _adapter_module(config.source).OUTPUT_SCHEMA
 
         # The shipped template schema is only an example, and the adapter and the
         # labeller answer in different shapes, so each gets its own bound profile.
@@ -378,14 +416,7 @@ def run_inbox_triage(
         feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, **_kw)  # noqa: E731
         label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, **_kw)  # noqa: E731
     if adapter is None:
-        from ..ext.slack_inbox import build_adapter
-
-        adapter = build_adapter(
-            user_id=config.user_id, allowlist=list(config.allowlist), feed_run=feed_run,
-            watermarks=wm, workspace_base_url=config.workspace_base_url,
-            initial_lookback_hours=config.initial_lookback_hours,
-            clock=lambda: now.timestamp(),
-        )
+        adapter = build_inbox_adapter(config, feed_run, wm, now)
     ledger = OpenLoopLedger(state, clock=lambda: now)
 
     start = clock()
@@ -402,7 +433,7 @@ def run_inbox_triage(
             counts["containers_skipped_budget"] += 1
             continue
         try:
-            got, _ = adapter.fetch(c, wm.get("slack", c.id))
+            got, _ = adapter.fetch(c, wm.get(config.source, c.id))
         except Exception:  # noqa: BLE001 - reason code only; text never logged
             counts["containers_failed"] += 1
             continue

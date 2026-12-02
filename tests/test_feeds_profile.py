@@ -78,7 +78,7 @@ def test_allowed_denied_overlap_rejected():
         FeedProfile.from_dict(base(denied_tools=[P + "read_channel"]))
 
 
-@pytest.mark.parametrize("kind", ["jira", "teams", "ado"])
+@pytest.mark.parametrize("kind", ["teams", "ado"])
 def test_placeholder_templates_refuse_until_filled_then_validate(kind):
     path = TEMPLATES_DIR / f"{kind}.yaml"
     assert "UNVERIFIED" in path.read_text()
