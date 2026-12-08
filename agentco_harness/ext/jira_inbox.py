@@ -115,6 +115,65 @@ _PREAMBLE = (
 )
 
 
+_ASSIGNED_ROW = {
+    "type": "object",
+    "required": ["key", "summary", "status"],
+    "properties": {
+        "key": {"type": "string"},
+        "summary": {"type": "string"},
+        "status": {"type": "string"},
+        "status_category": {"type": ["string", "null"]},
+        "priority": {"type": ["string", "null"]},
+        "due": {"type": ["string", "null"]},
+        "updated": {"type": ["string", "null"]},
+        "sprint": {"type": ["string", "null"]},
+        "blocked": {"type": "boolean"},
+    },
+}
+ASSIGNED_SCHEMA: dict = {
+    "type": "object",
+    "required": ["issues"],
+    "properties": {
+        "issues": {"type": "array", "items": _ASSIGNED_ROW},
+        "error": {
+            "type": "object",
+            "properties": {"type": {"type": "string"}, "retry_after": {"type": "number"}},
+        },
+    },
+}
+MAX_ASSIGNED = 50
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def map_assigned(row: Any) -> dict[str, Any] | None:
+    """One raw assigned-issue row -> a validated snapshot row, or None.
+
+    The issue title is kept (truncated): it is what makes the list usable. Every
+    other field is a short enum-like value or a date."""
+    if not isinstance(row, Mapping):
+        return None
+    key = row.get("key")
+    status = row.get("status")
+    if not isinstance(key, str) or not _KEY_RE.match(key) or not isinstance(status, str) or not status:
+        return None
+
+    def short(v: Any, n: int = 40) -> str:
+        return " ".join(v.split())[:n] if isinstance(v, str) else ""
+
+    due = row.get("due")
+    return {
+        "key": key,
+        "summary": short(row.get("summary"), 120),
+        "status": short(status),
+        "status_category": short(row.get("status_category"), 20),
+        "priority": short(row.get("priority"), 20),
+        "due": due[:10] if isinstance(due, str) and _DATE_RE.match(due) else "",
+        "updated": to_epoch(row.get("updated")) or "",
+        "sprint": short(row.get("sprint"), 60),
+        "blocked": row.get("blocked") is True,
+    }
+
+
 class JiraFetchError(RuntimeError):
     """A Jira read failed. Message carries a reason only, never issue text."""
 
@@ -223,6 +282,8 @@ class JiraInboxAdapter:
         thread_ttl_days: int = THREAD_TTL_DAYS,
         initial_lookback_hours: float | None = None,
         count_broadcast: bool = False,  # accepted for builder parity with slack; unused
+        assigned_jql: str = "",
+        assigned_run: Callable[[str], Any] | None = None,
     ) -> None:
         if feed_run is None:
             if profile is None:
@@ -244,6 +305,11 @@ class JiraInboxAdapter:
         self._lookback = (
             None if initial_lookback_hours is None else float(initial_lookback_hours) * 3600
         )
+        self._assigned_jql = _check_filter({"id": "assigned", "jql": assigned_jql})[1] if assigned_jql else ""
+        if assigned_run is None and profile is not None:
+            _pa = dataclasses.replace(profile, output_schema=ASSIGNED_SCHEMA)
+            assigned_run = lambda prompt: run_feed(_pa, prompt)  # noqa: E731
+        self._assigned_run = assigned_run
         self._high: dict[str, Decimal] = {}
         self._keys: dict[int, str] = {}  # id(item) -> dedupe key (KEY:comment-id | KEY:updated-ts)
 
@@ -274,6 +340,48 @@ class JiraInboxAdapter:
         items = self._dedupe(items, eff)
         self._keys.clear()
         return items, self._advance(fid, eff, items, cursor)
+
+    # -- assigned issues --------------------------------------------------------
+
+    def fetch_assigned(self) -> list[dict[str, Any]] | None:
+        """Snapshot of the issues the configured ``assigned_jql`` returns (normally
+        "assigned to me, not done"), or None when no JQL is configured. One call."""
+        if not self._assigned_jql or self._assigned_run is None:
+            return None
+        res = self._assigned_run(self._assigned_prompt())
+        if self._rate_limit(res) is not None:
+            raise JiraFetchError("jira rate limited (assigned issues)")
+        if not isinstance(res, FeedResult) or not isinstance(res.data, dict):
+            raise JiraFetchError(f"assigned issues read failed: {str(getattr(res, 'reason', 'malformed'))[:120]}")
+        rows = res.data.get("issues")
+        if not isinstance(rows, list):
+            raise JiraFetchError("assigned issues result malformed")
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows[:MAX_ASSIGNED]:
+            m = map_assigned(r)
+            if m is not None:
+                out.setdefault(m["key"], m)
+        return list(out.values())
+
+    def _assigned_prompt(self) -> str:
+        jql = f"({self._assigned_jql}) ORDER BY updated DESC"
+        return (
+            f"{_PREAMBLE}\n\nTask: run ONE Jira search with {_TOOL_SEARCH}. Discover the "
+            f"cloudId first with {_TOOL_SITES} if you do not have it (use the only accessible "
+            f"site). jql (exact, single line): {jql}\nmaxResults={MAX_ASSIGNED}; "
+            "fields=[\"summary\",\"status\",\"priority\",\"duedate\",\"updated\","
+            "\"issuelinks\",\"customfield_10020\",\"customfield_10021\"] (on most Jira Cloud "
+            "sites customfield_10020 is Sprint and customfield_10021 is Flagged; ignore them "
+            "if they are absent or mean something else). "
+            "Return {\"issues\": [...]} with one row per issue: key; summary (the title, "
+            "verbatim); status (status name); status_category (the status category name, "
+            "e.g. To Do / In Progress / Done); priority (name or null); due (duedate as "
+            "YYYY-MM-DD or null); updated (exactly as returned); sprint (name of the "
+            "active or latest sprint if a Sprint field is present, else null); blocked "
+            "(true if the Flagged field is set, or an inward 'is blocked by' link points to "
+            "an issue whose status category is not Done; else false). Do not run any other "
+            "search and do not read comments."
+        )
 
     # -- tracked loops --------------------------------------------------------
 
@@ -385,6 +493,7 @@ class JiraInboxAdapter:
         else:
             author = name if isinstance(name, str) and name else str(author_id or "")
         item = InboxItem(
+            author_name=name[:80] if rkind == "comment" and isinstance(name, str) else "",
             source=SOURCE,
             container_id=fid,
             container_kind=kind,  # type: ignore[arg-type]

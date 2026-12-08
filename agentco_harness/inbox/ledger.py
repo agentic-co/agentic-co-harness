@@ -13,9 +13,10 @@ import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
-from agentco_harness.inbox.brief import BriefEntry
+from agentco_harness.inbox.brief import BriefEntry, parse_ts
+from agentco_harness.inbox.model import InboxItem
 
 
 def _utcnow() -> datetime:
@@ -32,6 +33,15 @@ class OpenLoop:
     summary: str
     first_seen: datetime
     age: timedelta
+    author_name: str = ""
+    urgent: bool = False
+    item_ts: str = ""
+    source: str = ""
+    container_kind: str = ""
+
+    @property
+    def who(self) -> str:
+        return self.author_name or self.author or "unknown"
 
 
 class OpenLoopLedger:
@@ -91,7 +101,12 @@ class OpenLoopLedger:
             "status": "open",
             "first_seen": self._clock().isoformat(),
             "container": entry.container,
-            "thread_ts": thread_ts or entry.ts,
+            "thread_ts": thread_ts or entry.thread_ts or entry.ts,
+            "item_ts": entry.ts,
+            "source": entry.source,
+            "container_kind": entry.container_kind,
+            "author_name": entry.author_name,
+            "urgent": entry.urgent,
             "author": entry.author,
             "permalink": entry.permalink,
             "summary": entry.summary,
@@ -114,6 +129,62 @@ class OpenLoopLedger:
         self._save(items)
         return closed
 
+    def observe_own_items(self, own: Iterable[InboxItem]) -> list[str]:
+        """Close loops the user has answered, judged from their OWN items.
+
+        * a reply in the loop's thread (same container, same thread anchor);
+        * any later message in the same DM or group DM (people reply inline there);
+        * for an issue tracker, a later own item on the same issue (same permalink
+          path, query string ignored).
+        A later message in a channel outside the thread does not close a loop.
+        """
+        own = list(own)
+        if not own:
+            return []
+        items = self._load()
+        closed: list[str] = []
+        for k, v in items.items():
+            if v.get("status") != "open":
+                continue
+            loop_ts = parse_ts(v.get("item_ts") or v.get("thread_ts") or "")
+            anchor = v.get("thread_ts")
+            issue = (v.get("permalink") or "").split("?")[0]
+            for o in own:
+                o_ts = parse_ts(o.ts)
+                later = loop_ts is not None and o_ts is not None and o_ts > loop_ts
+                same_container = o.container_id == v.get("container")
+                if (
+                    (same_container and anchor and (o.thread_ts or o.ts) == anchor and later)
+                    or (same_container and o.container_kind in ("dm", "group") and later
+                        and not o.thread_ts)
+                    or (issue and "/browse/" in issue and o.permalink.split("?")[0] == issue
+                        and later)
+                ):
+                    v["status"] = "closed"
+                    v["closed_at"] = self._clock().isoformat()
+                    closed.append(k)
+                    break
+        if closed:
+            self._save(items)
+        return closed
+
+    def expire_older_than(self, max_age: timedelta) -> list[str]:
+        """Dismiss open loops first seen longer ago than ``max_age``.
+
+        A loop the run cannot follow (outside the allowlist) would otherwise stay
+        open forever."""
+        now = self._clock()
+        items = self._load()
+        gone = []
+        for k, v in items.items():
+            if v.get("status") == "open" and now - datetime.fromisoformat(v["first_seen"]) > max_age:
+                v["status"] = "expired"
+                v["closed_at"] = now.isoformat()
+                gone.append(k)
+        if gone:
+            self._save(items)
+        return gone
+
     def dismiss(self, key: str) -> bool:
         items = self._load()
         v = items.get(key)
@@ -133,6 +204,9 @@ class OpenLoopLedger:
             seen = datetime.fromisoformat(v["first_seen"])
             out.append(
                 OpenLoop(k, v["container"], v["thread_ts"], v["author"], v["permalink"],
-                         v["summary"], seen, now - seen)
+                         v["summary"], seen, now - seen,
+                         author_name=v.get("author_name", ""), urgent=bool(v.get("urgent")),
+                         item_ts=v.get("item_ts", ""), source=v.get("source", ""),
+                         container_kind=v.get("container_kind", ""))
             )
         return sorted(out, key=lambda o: o.first_seen)

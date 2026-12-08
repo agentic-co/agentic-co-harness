@@ -26,6 +26,10 @@ class Container:
 
 @dataclass(frozen=True, init=False)
 class InboxItem:
+    """One message. ``author`` is the stable account id (own-item and loop
+    matching use it); ``author_name`` is a display name for humans, if known.
+    ``thread_ts`` is the thread the item belongs to (empty for a top-level item)."""
+
     source: str
     container_id: str
     container_kind: ContainerKind
@@ -34,6 +38,8 @@ class InboxItem:
     permalink: str
     addressed_to_me: bool
     retention: Retention
+    author_name: str
+    thread_ts: str
 
     def __init__(
         self,
@@ -47,6 +53,8 @@ class InboxItem:
         addressed_to_me: bool = False,
         retention: Retention = "strict",
         text: str = "",
+        author_name: str = "",
+        thread_ts: str = "",
     ) -> None:
         for name, value in (
             ("source", source),
@@ -57,6 +65,8 @@ class InboxItem:
             ("permalink", permalink),
             ("addressed_to_me", addressed_to_me),
             ("retention", retention),
+            ("author_name", author_name),
+            ("thread_ts", thread_ts),
         ):
             object.__setattr__(self, name, value)
         # Deliberately outside dataclass fields; see module docstring.
@@ -77,6 +87,8 @@ class InboxItem:
             "permalink": self.permalink,
             "addressed_to_me": self.addressed_to_me,
             "retention": self.retention,
+            "author_name": self.author_name,
+            "thread_ts": self.thread_ts,
         }
 
 

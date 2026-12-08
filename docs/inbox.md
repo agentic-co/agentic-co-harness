@@ -16,10 +16,13 @@ Code: `agentco_harness/inbox/handler.py` (run + cycle handler),
 3. Preflight the feed. On failure: write the loud `FEED FAILED` notice to the brief,
    send a content-free `feed_failed` ping, record a failed heartbeat, fail the bead.
 4. Fetch each allowlisted container, then replies in threads you owe an answer in,
-   then the mentions sweep. A per-run time budget is checked between containers; the
+   then the mentions sweep, then (Slack) one search for your OWN recent messages, used only
+   to close loops, and (Jira, with `assigned_jql`) one snapshot of your assigned issues. A per-run time budget is checked between containers; the
    rest are skipped and counted. A fetch stages its cursor only after it completes.
-5. Triage (deterministic floor, then the labeller), write the brief, update the
-   open-loop ledger, and only then commit watermarks. A crash before the commit means the
+5. Dedupe (one item per container + ts: the same message can come from the channel read,
+   a thread and the sweep), triage (deterministic floor, then the labeller), write the hourly
+   brief, update the open-loop ledger (open new loops, close answered ones, expire stale
+   ones), rewrite the daily brief, and only then commit watermarks. A crash before the commit means the
    next run re-fetches the same items (duplicated, never lost).
 6. Send urgent pings (after the commit, so a crash cannot double-ping).
 
@@ -57,7 +60,43 @@ urgent:
   sink: file                       # default; see below
   path: ~/.local/state/inbox/urgent.jsonl
 silent_periods: 3
+daily_dir: ~/vault/brief           # daily-YYYY-MM-DD.md; may be shared by several sources
+loop_max_age_days: 14
+# jira only:
+# assigned_jql: assignee = currentUser() AND statusCategory != Done
 ```
+
+## The two briefs
+
+- `brief-YYYY-MM-DD.md` in `output_dir`: the hourly **log**, one appended section per run,
+  listing only what arrived since the last run. Useful for auditing a run.
+- `daily-YYYY-MM-DD.md` in `daily_dir` (default `output_dir`): the brief you **read**. It is
+  rewritten after every run from durable state, so it always covers the whole day:
+  1. **Urgent**: open loops that triggered an urgent ping.
+  2. **Waiting on you**: every open loop in the ledger, oldest first, with its age. A loop
+     stays here across hours and days until you answer it or it expires.
+  3. **Your issues** (Jira with `assigned_jql`): blocked first, then in progress, then to do,
+     with due date, priority, sprint, and a `Was → Now today` marker when the status changed
+     today. Issues that left the query today (done or reassigned) are listed once.
+  4. **Missed today** (addressed to you, labelled fyi), **Knowledge today**, **Unclassified**.
+  A footer counts the day's runs, failures, and the fyi/noise items not listed.
+
+  Several sources can point `daily_dir` at the same folder: each writes its own section
+  (`.sections/<day>/<source>.md`) and the file is composed from all of them, Slack first.
+
+Names: the Slack run returns `author_name` next to the user id; the brief shows the name.
+
+### When a loop closes
+
+- a reply of yours in the loop's thread;
+- any later message of yours in the same DM or group DM (people answer inline there);
+- a later comment of yours on the same Jira issue;
+- the thread going quiet for 14 days (Slack), or `loop_max_age_days` (default 14) since the
+  loop was opened, for loops the run cannot follow.
+
+A later message of yours elsewhere in a channel does not close a loop: it may be about
+something else. Your own messages come from the channel reads and from one
+`from:<@you>` search per run (metadata only; the text is not requested).
 
 ## Urgent pings
 
@@ -156,6 +195,11 @@ How it maps (all in code, the model only copies rows):
 - Stage-then-commit watermark, rate-limit retry-once, no text in logs or errors: as Slack.
 
 Caveats: an issue update carries no author and no diff (the search cannot say who or what
-changed), so it appears as author `Jira` with the summary as text. Open loops cannot follow a
-reply (the ledger's thread key is the item ts, not the issue), so a Jira loop is never closed by
-your own reply; it expires after 14 days. The brief shows the commenter's display name, not an id.
+changed), so it appears as author `Jira` with the summary as text. A Jira loop closes when a
+later comment of yours on the same issue is read (matched on the issue's permalink); otherwise
+it expires after 14 days. The brief shows the commenter's display name, not an id.
+
+`assigned_jql` adds one search per run returning key, title (kept, truncated to 120
+characters), status, status category, priority, due date, sprint and a blocked flag (Flagged,
+or an open "is blocked by" link). The snapshot lives in `state_dir/assigned.json`; a failed
+snapshot keeps the previous one and is counted as `assigned_failed`.

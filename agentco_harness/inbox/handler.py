@@ -36,6 +36,7 @@ import yaml
 from .. import schedules
 from ..feeds import FeedFailure, FeedResult, PreflightFailure, ProfileError, load_profile, preflight, run_feed
 from .brief import BriefEntry, BriefWriter, VerbatimLeakError
+from .daily import AssignedTracker, DayLog, render_section, write_daily
 from .ledger import OpenLoopLedger
 from .model import InboxItem
 from .triage import TriageConfig, TriageResult, floor_reason, item_key, triage
@@ -49,6 +50,7 @@ DEFAULT_BUDGET_SECONDS = 12 * 60
 DEFAULT_SILENT_PERIODS = 3
 DEFAULT_LOOKBACK_HOURS = 24.0
 DEFAULT_LABEL_BATCH = 15
+DEFAULT_LOOP_MAX_AGE_DAYS = 14.0
 SOURCES = ("slack", "jira")
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -104,6 +106,13 @@ class InboxConfig:
     silent_periods: int = DEFAULT_SILENT_PERIODS
     initial_lookback_hours: float = DEFAULT_LOOKBACK_HOURS
     label_batch_size: int = DEFAULT_LABEL_BATCH
+    daily_dir: str = ""  # where daily-YYYY-MM-DD.md lives; sources may share one
+    assigned_jql: str = ""  # jira only: the "your issues" snapshot query
+    loop_max_age_days: float = DEFAULT_LOOP_MAX_AGE_DAYS
+
+    @property
+    def daily_path(self) -> Path:
+        return Path(self.daily_dir or self.output_dir).expanduser()
 
     @property
     def state_path(self) -> Path:
@@ -169,6 +178,9 @@ class InboxConfig:
             max_pings_per_run=int(raw.get("max_pings_per_run", 5)),
             urgent=dict(raw.get("urgent") or {}),
             silent_periods=int(raw.get("silent_periods", DEFAULT_SILENT_PERIODS)),
+            daily_dir=str(Path(str(raw["daily_dir"])).expanduser()) if raw.get("daily_dir") else "",
+            assigned_jql=str(raw.get("assigned_jql") or "") if source == "jira" else "",
+            loop_max_age_days=float(raw.get("loop_max_age_days", DEFAULT_LOOP_MAX_AGE_DAYS)),
         )
 
 
@@ -308,18 +320,47 @@ def _ping(notifier: UrgentNotifier, payload: dict, counts: dict[str, int]) -> No
         counts["ping_errors"] = counts.get("ping_errors", 0) + 1
 
 
-def _entries(items: Sequence[InboxItem], results: Sequence[TriageResult]) -> list[BriefEntry]:
+def _entries(
+    items: Sequence[InboxItem], results: Sequence[TriageResult],
+    tconf: TriageConfig | None = None, urgent_reasons: Sequence[str] = (),
+) -> list[BriefEntry]:
     by_key = {item_key(i): i for i in items}
     out = []
+    seen: set[str] = set()
     for r in results:
+        if r.item_key in seen:
+            continue
+        seen.add(r.item_key)
         it = by_key[r.item_key]
+        why = floor_reason(it, tconf) if tconf is not None else None
         out.append(BriefEntry(
             item_key=r.item_key, label=r.label, reason=r.reason, floor=r.floor,  # type: ignore[arg-type]
             source=it.source, container=it.container_id, container_kind=it.container_kind,
             author=it.author, ts=it.ts, permalink=it.permalink, retention=it.retention,
-            summary=r.reason or r.label,
+            summary=r.reason or r.label, author_name=it.author_name, thread_ts=it.thread_ts,
+            addressed=why in ("dm", "mention"),
+            urgent=r.label == "needs_reply" and why is not None and why in urgent_reasons,
         ))
     return out
+
+
+def dedupe_items(items: Sequence[InboxItem]) -> list[InboxItem]:
+    """One item per (container, ts). The same message can arrive from the channel
+    read, a tracked thread and the mentions sweep; keep the most specific copy
+    (addressed to the user, then not a sweep hit), in first-seen order."""
+    best: dict[tuple[str, str], InboxItem] = {}
+    order: list[tuple[str, str]] = []
+    for it in items:
+        k = (it.container_id, it.ts)
+        cur = best.get(k)
+        if cur is None:
+            best[k] = it
+            order.append(k)
+            continue
+        rank = lambda i: (i.addressed_to_me, not i.source.endswith(":sweep"), bool(i.author_name))  # noqa: E731
+        if rank(it) > rank(cur):
+            best[k] = it
+    return [best[k] for k in order]
 
 
 def _adapter_module(source: str) -> Any:
@@ -330,7 +371,8 @@ def _adapter_module(source: str) -> Any:
 
 
 def build_inbox_adapter(
-    config: InboxConfig, feed_run: Callable[[str], Any], wm: WatermarkStore, now: datetime
+    config: InboxConfig, feed_run: Callable[[str], Any], wm: WatermarkStore, now: datetime,
+    assigned_run: Callable[[str], Any] | None = None,
 ) -> Any:
     """The adapter for ``config.source``. Only the source-specific kwargs differ."""
     kw: dict[str, Any] = dict(
@@ -341,6 +383,9 @@ def build_inbox_adapter(
     )
     if config.source == "jira":
         kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
+        if config.assigned_jql:
+            kw["assigned_jql"] = config.assigned_jql
+            kw["assigned_run"] = assigned_run or feed_run
     return _adapter_module(config.source).build_adapter(**kw)
 
 
@@ -404,6 +449,14 @@ def run_inbox_triage(
         except Exception:  # noqa: BLE001 - still fail the bead below
             counts["brief_errors"] = 1
         _ping(notifier, build_urgent_payload("feed_failed", reason=code), counts)
+        try:
+            day = DayLog(state, now).record([], now, failed=True)
+            write_daily(config.daily_path, config.source, render_section(
+                config.source, day, OpenLoopLedger(state, clock=lambda: now).open_items(), now,
+                assigned=AssignedTracker(state).load() if config.assigned_jql else None,
+                base_url=config.workspace_base_url), now)
+        except Exception:  # noqa: BLE001
+            counts["daily_errors"] = 1
         heartbeat(f"failed:{code}")
         return InboxRunResult("failed", period, code, counts, brief)
 
@@ -417,6 +470,7 @@ def run_inbox_triage(
 
     wm = WatermarkStore(state / "watermarks.json")
     label_run = feed_run
+    assigned_run: Callable[[str], Any] | None = None
     if feed_run is None:
         OUTPUT_SCHEMA = _adapter_module(config.source).OUTPUT_SCHEMA
 
@@ -427,8 +481,12 @@ def run_inbox_triage(
         _pl = dataclasses.replace(profile, output_schema=LABELLER_SCHEMA)
         feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, **_kw)  # noqa: E731
         label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, **_kw)  # noqa: E731
+        assigned_schema = getattr(_adapter_module(config.source), "ASSIGNED_SCHEMA", None)
+        if assigned_schema is not None:
+            _ps = dataclasses.replace(profile, output_schema=assigned_schema)
+            assigned_run = lambda prompt: run_feed(_ps, prompt, do_preflight=False, **_kw)  # noqa: E731
     if adapter is None:
-        adapter = build_inbox_adapter(config, feed_run, wm, now)
+        adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run)
     ledger = OpenLoopLedger(state, clock=lambda: now)
 
     start = clock()
@@ -480,11 +538,31 @@ def run_inbox_triage(
             except Exception:  # noqa: BLE001
                 counts["containers_failed"] += 1
 
+    # 3b. The user's own recent messages anywhere: only to close loops.
+    own_items: list[InboxItem] = []
+    if config.sweep_mentions and hasattr(adapter, "sweep_own") and not over():
+        try:
+            own_items = adapter.sweep_own()
+        except Exception:  # noqa: BLE001 - loops simply stay open this hour
+            counts["own_sweep_failed"] = 1
+
+    # 3c. Assigned-issue snapshot (issue trackers only). A failure keeps the last one.
+    assigned: list[dict[str, Any]] | None = None
+    tracker = AssignedTracker(state)
+    if config.assigned_jql and hasattr(adapter, "fetch_assigned"):
+        try:
+            snap = adapter.fetch_assigned()
+            assigned = tracker.update(snap, now) if snap is not None else None
+        except Exception:  # noqa: BLE001
+            counts["assigned_failed"] = 1
+            assigned = tracker.load()
+
     if counts["containers_failed"] and not counts["containers_fetched"]:
         return fail("fetch", "FEED FAILED: every container fetch failed", 0)
 
-    # 4. Triage (own messages are never inbox items).
-    others = [i for i in items if i.author != config.user_id]
+    # 4. Triage (own messages are never inbox items; one copy per message).
+    own_items += [i for i in items if i.author == config.user_id]
+    others = dedupe_items([i for i in items if i.author != config.user_id])
     tconf = TriageConfig(
         me=config.user_id, keywords=config.keywords,
         tracked_threads=frozenset(l.container for l in ledger.open_items()),
@@ -500,7 +578,7 @@ def run_inbox_triage(
                     counts["containers_fetched"])
 
     # 5. Brief FIRST, then ledger, then watermark commit.
-    entries = _entries(others, results)
+    entries = _entries(others, results, tconf, config.urgent_reasons)
     texts = {item_key(i): i.text for i in others}
     try:
         path = writer.write_run(entries, counts["containers_fetched"], source_texts=texts)
@@ -509,17 +587,20 @@ def run_inbox_triage(
         path = writer.write_run(safe, counts["containers_fetched"], source_texts=texts)
     for e in entries:
         ledger.add(e)
+    counts["loops_closed"] = len(ledger.observe_own_items(own_items))
+    counts["loops_expired"] = len(ledger.expire_older_than(timedelta(days=config.loop_max_age_days)))
+    try:
+        day = DayLog(state, now).record(entries, now)
+        write_daily(config.daily_path, config.source, render_section(
+            config.source, day, ledger.open_items(), now, assigned=assigned,
+            base_url=config.workspace_base_url), now)
+    except Exception:  # noqa: BLE001 - the hourly brief above is already durable
+        counts["daily_errors"] = 1
     wm.commit()
 
     # 6. Pings, after the commit so a crash cannot double-ping.
     by_key = {item_key(i): i for i in others}
-    urgent = []
-    for e in entries:
-        if e.label != "needs_reply":
-            continue
-        why = floor_reason(by_key[e.item_key], tconf)
-        if why in config.urgent_reasons:
-            urgent.append((e, why))
+    urgent = [(e, floor_reason(by_key[e.item_key], tconf)) for e in entries if e.urgent]
     for e, why in urgent[: config.max_pings_per_run]:
         _ping(notifier, build_urgent_payload(
             "urgent_item", container_id=e.container, permalink=e.permalink,

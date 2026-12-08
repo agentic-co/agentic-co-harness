@@ -37,7 +37,7 @@ def test_sections_and_appending(tmp_path):
     w = writer(tmp_path)
     w.write_run([entry()], 2)
     p = w.write_run(
-        [entry("k2", "fyi", floor=True), entry("k3", "knowledge"), entry("k4", "unclassified")], 3
+        [entry("k2", "fyi", floor=True, addressed=True), entry("k3", "knowledge"), entry("k4", "unclassified")], 3
     )
     text = p.read_text()
     assert text.count("Heartbeat:") == 2

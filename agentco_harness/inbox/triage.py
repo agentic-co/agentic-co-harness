@@ -94,9 +94,22 @@ def _validate(raw: Any, wanted: set[str]) -> dict[str, tuple[str, str]] | None:
     return out or None
 
 
+_FLOOR_WORDS = {
+    "dm": "Direct message to you",
+    "mention": "Mentions you",
+    "tracked_thread": "New reply in a thread you owe",
+    "keyword": "Matches one of your keywords",
+}
+
+
+def floor_text(floor: str) -> str:
+    """Human wording for a floor reason (never internal codes in the brief)."""
+    return _FLOOR_WORDS.get(floor, "Addressed to you")
+
+
 def _fallback(item: InboxItem, floor: str | None) -> tuple[str, str]:
     if floor in ("dm", "mention"):
-        return "needs_reply", f"floor:{floor}; labeller output invalid"
+        return "needs_reply", f"{floor_text(floor)}; no summary, open the link"
     return "unclassified", "labeller output invalid"
 
 
@@ -118,7 +131,8 @@ def _classify_batch(
         elif k in valid:
             label, reason = valid[k]
             if fl and label == "noise":
-                label, reason = "needs_reply", f"floor:{fl} (labeller disagreed)"
+                # The floor wins over the label, but the paraphrase is still the summary.
+                label, reason = "needs_reply", reason or floor_text(fl)
         elif fl:
             label, reason = _fallback(it, fl)
         else:

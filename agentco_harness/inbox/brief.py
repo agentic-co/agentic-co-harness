@@ -46,6 +46,14 @@ class BriefEntry:
     permalink: str
     retention: str
     summary: str
+    author_name: str = ""
+    thread_ts: str = ""
+    addressed: bool = False  # a DM or an explicit mention of the user
+    urgent: bool = False
+
+    @property
+    def who(self) -> str:
+        return _clean(self.author_name or self.author, 80) or "unknown"
 
 
 def _words(text: str) -> list[str]:
@@ -107,6 +115,14 @@ def atomic_append(path: Path, text: str) -> None:
         raise
 
 
+def is_missed(e: BriefEntry) -> bool:
+    """Addressed to the user (DM or mention) but not labelled as needing a reply.
+
+    Keyword-only and tracked-thread floor hits that the labeller called fyi or
+    noise are not "missed": they were never addressed to the user."""
+    return e.floor and e.addressed and e.label not in ("needs_reply", "unclassified")
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -144,8 +160,8 @@ class BriefWriter:
             return [e for e in entries if pred(e)]
 
         needs = pick(lambda e: e.label == "needs_reply")
-        missed = pick(lambda e: e.floor and e.label not in ("needs_reply", "unclassified"))
-        know = pick(lambda e: e.label == "knowledge" and not e.floor)
+        missed = pick(is_missed)
+        know = pick(lambda e: e.label == "knowledge" and not is_missed(e))
         unc = pick(lambda e: e.label == "unclassified")
 
         out = [f"## Run {now.strftime('%H:%M')} UTC\n\n"]
@@ -155,10 +171,10 @@ class BriefWriter:
                 return
             out.append(f"### {title}\n")
             for e in items:
-                who = _clean(e.author, 80) or "unknown"
                 link = f" {e.permalink}" if e.permalink else ""
+                where = f" ({e.container_kind})" if e.source.startswith("slack") else ""
                 out.append(
-                    f"- {who} ({e.container_kind}), {format_age(e.ts, now)} old: "
+                    f"- {e.who}{where}, {format_age(e.ts, now)} old: "
                     f"{lines_for[e.item_key]}{link}\n"
                 )
             out.append("\n")
