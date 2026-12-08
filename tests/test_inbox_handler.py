@@ -524,7 +524,7 @@ def _jira_env(tmp_path, **cfg):
 def test_config_source_defaults_to_slack_and_validates(tmp_path):
     assert Env(tmp_path).config.source == "slack"
     with pytest.raises(H.InboxConfigError, match="source"):
-        Env(tmp_path, source="teams")
+        Env(tmp_path, source="discord")
     with pytest.raises(H.InboxConfigError, match="jql_filters"):
         Env(tmp_path, source="jira")
     with pytest.raises(H.InboxConfigError, match="jql_filters"):

@@ -172,7 +172,7 @@ class BriefWriter:
             out.append(f"### {title}\n")
             for e in items:
                 link = f" {e.permalink}" if e.permalink else ""
-                where = f" ({e.container_kind})" if e.source.startswith("slack") else ""
+                where = f" ({e.container_kind})" if e.source.split(":")[0] in ("slack", "teams") else ""
                 out.append(
                     f"- {e.who}{where}, {format_age(e.ts, now)} old: "
                     f"{lines_for[e.item_key]}{link}\n"

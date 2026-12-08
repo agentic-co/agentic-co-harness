@@ -51,7 +51,8 @@ DEFAULT_SILENT_PERIODS = 3
 DEFAULT_LOOKBACK_HOURS = 24.0
 DEFAULT_LABEL_BATCH = 15
 DEFAULT_LOOP_MAX_AGE_DAYS = 14.0
-SOURCES = ("slack", "jira")
+SOURCES = ("slack", "jira", "outlook", "teams", "github")
+FILTER_SOURCES = ("jira", "github")  # containers are configured queries, not ids
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -91,8 +92,10 @@ class InboxConfig:
     allowlist: tuple[str, ...]
     feed_profile: str
     output_dir: str
-    source: str = "slack"  # which registered inbox adapter reads the feed: slack | jira
-    jql_filters: tuple[tuple[str, str], ...] = ()  # jira only: (filter id, jql); ids become the allowlist
+    source: str = "slack"  # which registered inbox adapter reads the feed (see SOURCES)
+    jql_filters: tuple[tuple[str, str], ...] = ()  # jira/github: (filter id, query); ids become the allowlist
+    user_name: str = ""  # display name, for sources that can only match mentions by name (teams)
+    adapter_options: Mapping[str, Any] = field(default_factory=dict)  # passed to the adapter as-is
     state_dir: str = ""
     workspace_base_url: str = ""
     keywords: tuple[str, ...] = ()
@@ -126,13 +129,13 @@ class InboxConfig:
         if source not in SOURCES:
             raise InboxConfigError(f"inbox config source must be one of {SOURCES}")
         filters: tuple[tuple[str, str], ...] = ()
-        if source == "jira":
-            rows = raw.get("jql_filters")
+        if source in FILTER_SOURCES:
+            rows = raw.get("jql_filters") or raw.get("filters")
             if not isinstance(rows, (list, tuple)) or not rows or not all(
-                isinstance(r, Mapping) and r.get("id") and r.get("jql") for r in rows
+                isinstance(r, Mapping) and r.get("id") and (r.get("jql") or r.get("query")) for r in rows
             ):
-                raise InboxConfigError("jira inbox config needs jql_filters: [{id, jql}]")
-            filters = tuple((str(r["id"]), str(r["jql"])) for r in rows)
+                raise InboxConfigError(f"{source} inbox config needs jql_filters (or filters): [{{id, jql|query}}]")
+            filters = tuple((str(r["id"]), str(r.get("jql") or r.get("query"))) for r in rows)
             raw = {**raw, "allowlist": [f[0] for f in filters]}
         for req in ("user_id", "allowlist", "feed_profile", "output_dir"):
             if not raw.get(req):
@@ -181,6 +184,8 @@ class InboxConfig:
             daily_dir=str(Path(str(raw["daily_dir"])).expanduser()) if raw.get("daily_dir") else "",
             assigned_jql=str(raw.get("assigned_jql") or "") if source == "jira" else "",
             loop_max_age_days=float(raw.get("loop_max_age_days", DEFAULT_LOOP_MAX_AGE_DAYS)),
+            user_name=str(raw.get("user_name") or ""),
+            adapter_options=dict(raw.get("adapter_options") or {}),
         )
 
 
@@ -381,6 +386,11 @@ def build_inbox_adapter(
         initial_lookback_hours=config.initial_lookback_hours,
         clock=lambda: now.timestamp(),
     )
+    if config.user_name:
+        kw["user_name"] = config.user_name
+    kw.update(config.adapter_options)
+    if config.source == "github":
+        kw["filters"] = [{"id": i, "query": q} for i, q in config.jql_filters]
     if config.source == "jira":
         kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
         if config.assigned_jql:

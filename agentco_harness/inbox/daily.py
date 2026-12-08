@@ -36,8 +36,10 @@ from typing import Any, Callable, Iterable, Sequence
 from .brief import BriefEntry, _clean, format_age, is_missed, parse_ts
 from .ledger import OpenLoop
 
-SOURCE_TITLES = {"slack": "Slack", "jira": "Jira"}
-SOURCE_ORDER = ("slack", "jira")
+SOURCE_TITLES = {"slack": "Slack", "teams": "Teams", "outlook": "Outlook", "jira": "Jira",
+                 "github": "GitHub"}
+SOURCE_ORDER = ("slack", "teams", "outlook", "jira", "github")
+CHAT_SOURCES = ("slack", "teams")
 _ENTRY_FIELDS = {f.name for f in fields(BriefEntry)}
 
 
@@ -184,7 +186,7 @@ def render_section(
     out = [f"## {title}\n\n"]
 
     def kind(k: str) -> str:  # container kinds only mean something on chat sources
-        return k if source == "slack" else ""
+        return k if source in CHAT_SOURCES else ""
 
     urgent = [l for l in loops if l.urgent]
     waiting = [l for l in loops if not l.urgent]

@@ -19,6 +19,18 @@ from agentco_harness.inbox.brief import BriefEntry, parse_ts
 from agentco_harness.inbox.model import InboxItem
 
 
+# Sources whose loop is an issue/PR: a later own comment on the same issue closes it.
+ISSUE_SOURCES = ("jira", "github")
+# Sources whose loop is a conversation that spans containers (an email thread lives in
+# Inbox and Sent Items): a later own item with the same thread id closes it.
+CONVERSATION_SOURCES = ("outlook",)
+
+
+def _anchor_url(url: str) -> str:
+    """An issue/PR permalink without query or fragment (comment ids live there)."""
+    return url.split("#")[0].split("?")[0]
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -134,8 +146,9 @@ class OpenLoopLedger:
 
         * a reply in the loop's thread (same container, same thread anchor);
         * any later message in the same DM or group DM (people reply inline there);
-        * for an issue tracker, a later own item on the same issue (same permalink
-          path, query string ignored).
+        * for an issue tracker (jira, github), a later own item on the same issue
+          (same permalink path, query string and fragment ignored);
+        * for email (outlook), a later own item in the same conversation, in any folder.
         A later message in a channel outside the thread does not close a loop.
         """
         own = list(own)
@@ -148,7 +161,9 @@ class OpenLoopLedger:
                 continue
             loop_ts = parse_ts(v.get("item_ts") or v.get("thread_ts") or "")
             anchor = v.get("thread_ts")
-            issue = (v.get("permalink") or "").split("?")[0]
+            src = (v.get("source") or "").split(":")[0]
+            issue = _anchor_url(v.get("permalink") or "") if src in ISSUE_SOURCES else ""
+            conv = anchor if src in CONVERSATION_SOURCES else ""
             for o in own:
                 o_ts = parse_ts(o.ts)
                 later = loop_ts is not None and o_ts is not None and o_ts > loop_ts
@@ -157,8 +172,8 @@ class OpenLoopLedger:
                     (same_container and anchor and (o.thread_ts or o.ts) == anchor and later)
                     or (same_container and o.container_kind in ("dm", "group") and later
                         and not o.thread_ts)
-                    or (issue and "/browse/" in issue and o.permalink.split("?")[0] == issue
-                        and later)
+                    or (issue and _anchor_url(o.permalink) == issue and later)
+                    or (conv and o.thread_ts == conv and later)
                 ):
                     v["status"] = "closed"
                     v["closed_at"] = self._clock().isoformat()
