@@ -344,6 +344,16 @@ def build_inbox_adapter(
     return _adapter_module(config.source).build_adapter(**kw)
 
 
+def schedule_subject(source: str) -> str:
+    """The reservation and heartbeat subject for one source.
+
+    Slack keeps the original subject so existing ledgers stay valid; every other
+    source gets its own, so a Slack run and a Jira run in the same hour on one node
+    do not reserve each other's period.
+    """
+    return SCHEDULE_ID if source == "slack" else f"{SCHEDULE_ID}:{source}"
+
+
 def run_inbox_triage(
     bead: Any,
     config: InboxConfig,
@@ -365,18 +375,20 @@ def run_inbox_triage(
     bead_id = str(getattr(bead, "id", bead))
     counts: dict[str, int] = {}
 
-    if schedules.reserve(tasks_path, SCHEDULE_ID, period, now=now, detail=bead_id) is None:
+    subject = schedule_subject(config.source)
+    if schedules.reserve(tasks_path, subject, period, now=now, detail=bead_id) is None:
         return InboxRunResult("duplicate", period, "period_already_run")
 
     def heartbeat(detail: str, produced: int = 0) -> None:
-        schedules.observe(tasks_path, SCHEDULE_ID, period, produced=produced,
+        schedules.observe(tasks_path, subject, period, produced=produced,
                           bead_ids=[bead_id], detail=detail, now=now)
 
     state = config.state_path
     notifier = notifier or build_notifier(config.urgent, default_path=state / "urgent.jsonl")
     writer = BriefWriter(config.output_dir, clock=lambda: now)
 
-    gap = silent_gap(tasks_path, now, min_periods=config.silent_periods, require_history=True)
+    gap = silent_gap(tasks_path, now, min_periods=config.silent_periods, require_history=True,
+                     subject=subject)
     if gap:
         counts["silent_gap_periods"] = len(gap)
         _ping(notifier, build_urgent_payload("silent_hours", count=len(gap)), counts)

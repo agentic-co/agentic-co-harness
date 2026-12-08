@@ -364,6 +364,31 @@ def test_handler_duplicate_bead_in_same_hour_is_done_without_a_second_run(tmp_pa
     assert json.loads(orch.beads.get(b.id).result)["status"] == "duplicate"
 
 
+def test_slack_and_jira_in_the_same_hour_do_not_reserve_each_other(tmp_path, monkeypatch, clean_registry):
+    Env(tmp_path)  # writes profile.yaml
+    common = {"user_id": ME, "feed_profile": str(tmp_path / "profile.yaml"),
+              "working_hours": {"always": True}, "sweep_mentions": False}
+    slack = tmp_path / "slack.yaml"
+    slack.write_text(json.dumps({**common, "allowlist": ["C1"], "output_dir": str(tmp_path / "s"),
+                                 "state_dir": str(tmp_path / "s-state")}))
+    jira = tmp_path / "jira.yaml"
+    jira.write_text(json.dumps({**common, "source": "jira", "workspace_base_url": "https://site.example",
+                                "jql_filters": [{"id": "mine", "jql": "assignee = currentUser()"}],
+                                "output_dir": str(tmp_path / "j"), "state_dir": str(tmp_path / "j-state")}))
+    H.register()
+    orch = _orch(tmp_path)
+    a = orch.beads.create(title="slack", description="", metadata={"type": "inbox_triage", "inbox_config": str(slack)})
+    b = orch.beads.create(title="jira", description="", metadata={"type": "inbox_triage", "inbox_config": str(jira)})
+    monkeypatch.setattr(H, "preflight", lambda profile: PreflightFailure(reason="x"))
+    orch._execute_cycle_task(a)
+    orch._execute_cycle_task(b)
+    # both actually ran (and failed preflight); neither was turned away as a duplicate
+    assert json.loads(orch.beads.get(a.id).result)["code"] == "preflight"
+    assert json.loads(orch.beads.get(b.id).result)["code"] == "preflight"
+    assert H.schedule_subject("slack") == H.SCHEDULE_ID
+    assert H.schedule_subject("jira") != H.SCHEDULE_ID
+
+
 # -- config ----------------------------------------------------------------------------------
 
 
