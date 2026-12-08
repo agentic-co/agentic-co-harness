@@ -48,7 +48,7 @@ operations; the rest are out of scope). There is no "list projects" tool outside
 
 Caveats found live:
 
-- **Atlassian is project-scoped.** In the `kijiji` config dir the `atlassian` server lives
+- **Atlassian is project-scoped.** In a company's own config dir the `atlassian` server can live
   under `projects[<workdir>]` in `.claude.json`, so it exists only when `claude` is launched
   *from* the workdir. `direnv exec <dir>` does not chdir. The runner and preflight therefore
   pass `cwd=profile.workdir` to every subprocess. From any other cwd the run finds no
