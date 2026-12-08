@@ -1,0 +1,55 @@
+# GitHub feed profile (read-only). UNVERIFIED: written from the public tool list of the official
+# GitHub MCP server (github/github-mcp-server, remote https://api.githubcopilot.com/mcp/),
+# registered in Claude Code as `github`. Before first use confirm the registration name with
+# `claude mcp list` and probe each allowed tool on the node; rename entries if the server's
+# tool names differ. Only read tools are allowed; every write tool known to the server is denied
+# by name. `issue_read` / `pull_request_read` take a `method` argument (get, get_comments,
+# get_status, ...): they are read-only entry points, the adapter prompt names the methods.
+name: github-example
+kind: github
+workdir: ~/feeds/github-example       # directory containing the .envrc
+mcp_server: github                    # as shown by `claude mcp list`
+data_class: CONFIDENTIAL
+max_turns: 15
+refresh_hint: "Open a claude session in the workdir and run /mcp to re-authenticate GitHub (or refresh the token in the .envrc)."
+allowed_tools:
+  - mcp__github__get_me
+  - mcp__github__search_issues
+  - mcp__github__search_pull_requests
+  - mcp__github__issue_read
+  - mcp__github__pull_request_read
+  - mcp__github__list_notifications
+  - mcp__github__get_notification_details
+denied_tools:
+  - mcp__github__create_issue
+  - mcp__github__update_issue
+  - mcp__github__add_issue_comment
+  - mcp__github__create_pull_request
+  - mcp__github__update_pull_request
+  - mcp__github__merge_pull_request
+  - mcp__github__create_pending_pull_request_review
+  - mcp__github__add_comment_to_pending_review
+  - mcp__github__submit_pending_pull_request_review
+  - mcp__github__request_copilot_review
+  - mcp__github__create_or_update_file
+  - mcp__github__push_files
+  - mcp__github__delete_file
+  - mcp__github__create_branch
+  - mcp__github__fork_repository
+  - mcp__github__dismiss_notification
+  - mcp__github__mark_all_notifications_read
+  - mcp__github__manage_notification_subscription
+  - mcp__github__manage_repository_notification_subscription
+  - mcp__github__assign_copilot_to_issue
+output_schema:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        required: [source, summary]
+        properties:
+          source: {type: string}
+          summary: {type: string}

@@ -203,3 +203,40 @@ it expires after 14 days. The brief shows the commenter's display name, not an i
 characters), status, status category, priority, due date, sprint and a blocked flag (Flagged,
 or an open "is blocked by" link). The snapshot lives in `state_dir/assigned.json`; a failed
 snapshot keeps the previous one and is counted as `assigned_failed`.
+
+## Outlook, Teams and GitHub sources (UNVERIFIED live)
+
+Built against the published tool lists; each template is headed UNVERIFIED until the tool names
+are confirmed on a node with `claude mcp list` and one probe run. Same run, same briefs, same
+ledger as Slack and Jira.
+
+### `source: outlook` (Microsoft 365 connector)
+
+- `user_id`: your email address. `allowlist`: mail folder names (usually `[Inbox]`).
+- One folder search per page after the watermark, oldest first, no `query` (the connector
+  refuses a folder + date + query combination). Missing recipients or conversation id are read
+  with `read_resource`, capped per run.
+- Addressed to you = your address in **To** (not CC) and a sender that does not look automated
+  (no-reply, notifications, newsletter, ...; extend with `adapter_options.automated_senders`).
+  Email is never a `dm` container, so a newsletter cannot be forced into "needs reply".
+- A loop closes when a later message of yours in the same conversation appears in Sent Items
+  (one metadata-only search per run).
+
+### `source: teams` (Microsoft 365 connector)
+
+- `user_id`: your email/UPN; `user_name`: your display name (needed for channel mentions).
+- `allowlist` entries: `chats` (every 1:1, group and meeting chat message sent to you, one
+  search) and `team:<teamId>/channel:<channelId>` for channels you want read.
+- A 1:1 chat is a `dm` (always surfaced). Group chats and channels count as addressed when your
+  display name appears as a whole word. One search per run finds channel mentions of your name
+  outside the allowlist; one finds your own messages, which close chat and thread loops.
+
+### `source: github` (GitHub MCP server)
+
+- `user_id`: your login. `filters` (or `jql_filters`): `[{id, query}]` in GitHub search syntax,
+  without `sort:` or `updated:` (the adapter adds them). Typical:
+  `review-requested: is:pr is:open review-requested:@me`, `mentions: mentions:@me is:open`,
+  `assigned: is:open assignee:@me`, `my-prs: is:pr is:open author:@me`.
+- Addressed to you = a review requested from you, assigned to you, `@you` in a comment, or
+  failing checks on a PR you opened. Comparisons are made in code from the raw rows.
+- A later comment of yours on the same issue or PR closes the loop.

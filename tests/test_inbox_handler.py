@@ -559,3 +559,52 @@ def test_handler_runs_jira_end_to_end(tmp_path):
     assert e.wm().get("jira", "mine") and e.wm().get("slack", "mine") is None
     again = e.run(now=datetime(2026, 12, 1, 15, 30, tzinfo=timezone.utc))
     assert again.counts["items"] == 0  # same item is not returned twice
+
+
+# -- github: a review-request loop opened, then closed by a later own comment ------------------
+
+GH_ME = "octo-me"
+GH_FILTERS = [{"id": "reviews", "query": "is:pr is:open review-requested:@me"}]
+
+
+def _gh_rows(*rows):
+    def feed(prompt):
+        return FeedResult(data={"items": list(rows), "next_cursor": None})
+    return feed
+
+
+def test_handler_github_review_request_loop_closes_on_own_comment(tmp_path):
+
+    e = Env(tmp_path, source="github", filters=GH_FILTERS, allowlist=["ignored"], user_id=GH_ME,
+            workspace_base_url="")
+    assert e.config.source == "github" and e.config.allowlist == ("reviews",)
+    base = NOW.timestamp()
+    iso = lambda off: datetime.fromtimestamp(base + off, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    url = "https://github.com/octo-org/app/pull/7"
+    pr = {"kind": "item", "repo": "octo-org/app", "number": 7, "is_pr": True, "title": SECRET,
+          "author": "octo-other", "updated": iso(-300), "html_url": url, "assignees": [],
+          "requested_reviewers": [GH_ME], "checks_state": None}
+    calls = []
+
+    def feed1(prompt):
+        calls.append(prompt)
+        return FeedResult(data={"items": [pr], "next_cursor": None})
+
+    e.feed = feed1
+    first = e.run()
+    assert first.status == "ok", first
+    assert first.counts["items"] == 1 and first.counts["needs_reply"] == 1
+    brief = e.brief_text()
+    assert url in brief and SECRET not in brief
+    assert any("query (exact" in c and "sort:updated-asc" in c for c in calls)
+    assert e.wm().get("github", "reviews") and e.wm().get("jira", "reviews") is None
+
+    # later: the user answers on the same PR; the loop closes
+    reply = {"kind": "comment", "repo": "octo-org/app", "number": 7, "is_pr": True, "comment_id": "501",
+             "author": GH_ME, "ts": iso(1800), "text": f"LGTM {SECRET}", "html_url": url}
+    pr_later = {**pr, "updated": iso(1805), "requested_reviewers": []}
+    e.feed = _gh_rows(pr_later, reply)
+    second = e.run(now=datetime.fromtimestamp(base + 3600, tz=timezone.utc))
+    assert second.status == "ok", second
+    assert second.counts["loops_closed"] == 1
+    assert SECRET not in e.brief_text()
