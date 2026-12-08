@@ -1,0 +1,49 @@
+# Jira feed profile (read-only), verified 2026-12-01 against the Atlassian remote MCP
+# (https://mcp.atlassian.com/v2/mcp, shown by `claude mcp list` as `atlassian`).
+# The server exposes 19 tools; only the five read tools below are allowed. Every other tool
+# is denied by name, including the generic executeRead/executeWrite/executeDestructive
+# gateways (they run arbitrary named operations, so they cannot be reasoned about as read-only).
+# The server has no "list projects" tool; project listing is only reachable through the
+# executeRead gateway, which stays denied.
+name: jira-example
+kind: jira
+workdir: ~/feeds/jira-example         # directory containing the .envrc
+mcp_server: atlassian                 # as shown by `claude mcp list`
+data_class: CONFIDENTIAL
+max_turns: 12
+refresh_hint: "Open a claude session in the workdir and run /mcp to re-authenticate Atlassian (and `aws sso login` if the config dir is Bedrock-bound)."
+allowed_tools:
+  - mcp__atlassian__atlassianUserInfo
+  - mcp__atlassian__getAccessibleAtlassianResources
+  - mcp__atlassian__searchJiraIssuesUsingJql
+  - mcp__atlassian__getJiraIssue
+  - mcp__atlassian__listJiraIssueComments
+write_allowed_ack:
+  # "Comments" is a noun here: this tool only lists comments. The name trips the write-verb guard.
+  mcp__atlassian__listJiraIssueComments: "read-only: lists the comments of an issue, never writes one"
+denied_tools:
+  - mcp__atlassian__addOrEditJiraIssueComment
+  - mcp__atlassian__createJiraIssue
+  - mcp__atlassian__editJiraIssue
+  - mcp__atlassian__transitionJiraIssue
+  - mcp__atlassian__createConfluenceContent
+  - mcp__atlassian__updateConfluenceContent
+  - mcp__atlassian__executeWrite
+  - mcp__atlassian__executeDestructive
+  - mcp__atlassian__executeRead
+  - mcp__atlassian__discover
+  - mcp__atlassian__search
+  - mcp__atlassian__searchConfluence
+  - mcp__atlassian__getConfluenceContent
+output_schema:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        required: [source, summary]
+        properties:
+          source: {type: string}
+          summary: {type: string}
