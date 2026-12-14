@@ -6,6 +6,13 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `install.sh` and the `release.yml` workflow: install from a tagged GitHub Release
+  (wheel verified against `SHA256SUMS`) without cloning.
+- `agentic-co upgrade [--version vX.Y.Z] [--dry-run] [--restart CMD]` and
+  `agentic-co --version`. Runbook: `docs/runbooks/install-and-upgrade.md`.
+
 ## [1.0.0] - unreleased
 
 The first official release: one runtime connected correctly to one or more hubs. It requires
