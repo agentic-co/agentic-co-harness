@@ -1,0 +1,69 @@
+# Teams feed profile (read-only). UNVERIFIED: tool names come from the claude.ai
+# Microsoft 365 connector's published description and have not been probed live.
+# The connector is shown by `claude mcp list` as `claude.ai Microsoft 365`; it is a
+# claude.ai connector, so it needs the claude.ai login (not a Bedrock-bound config dir).
+# Only the tools below are allowed; every write-capable tool of the server (Teams send/reply/
+# create chat, mail, calendar, SharePoint) is denied by name.
+name: teams-example
+kind: teams
+workdir: ~/feeds/teams-example        # directory containing the .envrc
+mcp_server: claude.ai Microsoft 365   # as shown by `claude mcp list`
+data_class: CONFIDENTIAL
+max_turns: 12
+refresh_hint: "Open a claude session in the workdir and run /mcp to re-authenticate the Microsoft 365 connector."
+allowed_tools:
+  - mcp__claude_ai_Microsoft_365__chat_message_search
+  - mcp__claude_ai_Microsoft_365__teams_list_channel_messages
+  - mcp__claude_ai_Microsoft_365__teams_list_chats
+  - mcp__claude_ai_Microsoft_365__teams_list_teams
+  - mcp__claude_ai_Microsoft_365__teams_list_channels
+  - mcp__claude_ai_Microsoft_365__read_resource
+  - mcp__claude_ai_Microsoft_365__get_me
+denied_tools:
+  - mcp__claude_ai_Microsoft_365__outlook_send_mail
+  - mcp__claude_ai_Microsoft_365__outlook_send_draft
+  - mcp__claude_ai_Microsoft_365__outlook_create_draft
+  - mcp__claude_ai_Microsoft_365__outlook_update_draft
+  - mcp__claude_ai_Microsoft_365__outlook_delete_draft
+  - mcp__claude_ai_Microsoft_365__outlook_create_reply_draft
+  - mcp__claude_ai_Microsoft_365__outlook_create_reply_all_draft
+  - mcp__claude_ai_Microsoft_365__outlook_forward_mail
+  - mcp__claude_ai_Microsoft_365__outlook_modify_labels
+  - mcp__claude_ai_Microsoft_365__outlook_modify_thread_labels
+  - mcp__claude_ai_Microsoft_365__outlook_batch_modify_labels
+  - mcp__claude_ai_Microsoft_365__outlook_batch_delete_messages
+  - mcp__claude_ai_Microsoft_365__outlook_trash_thread
+  - mcp__claude_ai_Microsoft_365__outlook_untrash_thread
+  - mcp__claude_ai_Microsoft_365__outlook_create_label
+  - mcp__claude_ai_Microsoft_365__outlook_update_label
+  - mcp__claude_ai_Microsoft_365__outlook_delete_label
+  - mcp__claude_ai_Microsoft_365__outlook_create_filter
+  - mcp__claude_ai_Microsoft_365__outlook_delete_filter
+  - mcp__claude_ai_Microsoft_365__outlook_set_vacation
+  - mcp__claude_ai_Microsoft_365__outlook_update_event
+  - mcp__claude_ai_Microsoft_365__outlook_delete_event
+  - mcp__claude_ai_Microsoft_365__outlook_respond_to_event
+  - mcp__claude_ai_Microsoft_365__teams_send_chat_message
+  - mcp__claude_ai_Microsoft_365__teams_send_channel_message
+  - mcp__claude_ai_Microsoft_365__teams_reply_channel_message
+  - mcp__claude_ai_Microsoft_365__teams_create_chat
+  - mcp__claude_ai_Microsoft_365__sharepoint_upload_file
+  - mcp__claude_ai_Microsoft_365__sharepoint_update_file
+  - mcp__claude_ai_Microsoft_365__sharepoint_delete_item
+  - mcp__claude_ai_Microsoft_365__sharepoint_move_item
+  - mcp__claude_ai_Microsoft_365__sharepoint_rename_item
+  - mcp__claude_ai_Microsoft_365__sharepoint_copy_item
+  - mcp__claude_ai_Microsoft_365__sharepoint_create_folder
+output_schema:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        required: [source, summary]
+        properties:
+          source: {type: string}
+          summary: {type: string}
+          needs_reply: {type: boolean}
