@@ -164,6 +164,37 @@ class HubClient:
             payload["attestation"] = attestation
         return self._request("POST", f"/work/{item_id}/report", payload)
 
+    def create_work(self, title: str, *, natural_key: str, assigned_agent: Optional[str] = None,
+                    metadata: Optional[dict] = None, requires: Optional[list[str]] = None) -> dict:
+        """File one work item on this node's own hub (`POST /work`, hub ADR 0019).
+
+        `natural_key` is required here, not optional: a runtime files from a sweep
+        that re-runs, and a filing without a key is a duplicate on every re-run. A
+        repeat of a key returns the existing item. The hub stamps who filed it from
+        the signature; `metadata.origin` says where the runtime says it came from."""
+        payload: dict = {"title": title, "naturalKey": natural_key,
+                         "metadata": {"origin": "runtime", **(metadata or {})}}
+        if assigned_agent:
+            payload["assignedAgent"] = assigned_agent
+        if requires:
+            payload["requires"] = list(requires)
+        return self._request("POST", "/work", payload)
+
+    def list_work(self) -> list[dict]:
+        """Every item in this actor's reach (`GET /work`): assigned to its party, filed
+        by it, or in the unassigned pool."""
+        return list(self._request("GET", "/work").get("items") or [])
+
+    def resolve(self, item_id: str, outcome: str, *, result: Optional[str] = None,
+                until: Optional[str] = None) -> dict:
+        """Answer an item filed for this actor's party: done, declined or snoozed."""
+        payload: dict = {"outcome": outcome}
+        if result is not None:
+            payload["result"] = result
+        if until is not None:
+            payload["until"] = until
+        return self._request("POST", f"/work/{item_id}/resolve", payload)
+
     def renew(self, item_id: str, attempt: int, ttl_seconds: Optional[int] = None) -> dict:
         """Extend the lease this node holds, fenced on `attempt`. The heartbeat of
         a long step; never moves the fence (hub `POST /work/{id}/renew`)."""
@@ -555,16 +586,25 @@ def hub_item_refusal(config, task: Task) -> Optional[tuple[str, str, str]]:
 
 # ---------------------------------------------------------------- intake (A7)
 
+def intake_enabled(cfg) -> bool:
+    """Intake is on when asked for, and by default when a hub is configured with an
+    executor to run what it pulls. An explicit false always wins."""
+    setting = getattr(cfg, "intake", None)
+    if setting is not None:
+        return bool(setting)
+    return bool(getattr(cfg, "url", None) and getattr(cfg, "executor", None))
+
+
 def intake(orch) -> list[Task]:
     """Pull up to the node's free capacity at the start of a cycle.
 
-    Off unless `hub.intake` is true. Capacity is `hub.intake_max_open` minus the
+    On by default when a hub and `hub.executor` are configured (`intake_enabled`). Capacity is `hub.intake_max_open` minus the
     hub items this node already holds unfinished, so a slow node does not
     accumulate leases it cannot renew. A plane that is down or refuses is
     logged and the cycle goes on: a plane is advisory (§9).
     """
     cfg = getattr(orch.config, "hub", None)
-    if cfg is None or not cfg.url or not getattr(cfg, "intake", False):
+    if cfg is None or not cfg.url or not intake_enabled(cfg):
         return []
     try:
         client = client_from_config(orch.config)

@@ -2048,6 +2048,7 @@ class Orchestrator:
 
         # Automatic intake from a plane (off unless hub.intake): pull up to the
         # node's free capacity so mirrored items are ready for THIS cycle.
+        _hub_sync.sync_cycle(self)
         _hub_client.intake(self)
 
         # verify_child beads are never crowded out of a limited cycle —
@@ -2760,5 +2761,6 @@ backends.register_executor_backend(
 # of a plane item, and a deferred report (the sweep retries) when the plane
 # is unreachable — the plane is advisory and never blocks a harness.
 from . import hub_client as _hub_client  # noqa: E402
+from . import hub_sync as _hub_sync  # noqa: E402
 from . import hub_scope as _hub_scope  # noqa: E402
 register_completion_hook(_hub_client.completion_hook)

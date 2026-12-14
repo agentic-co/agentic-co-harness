@@ -241,12 +241,13 @@ def _cfg(tmp_path, url, **hub):
     return c
 
 
-def test_a7_intake_is_off_by_default_and_bounded_when_on(plane, tmp_path, monkeypatch):
+def test_a7_intake_is_on_with_an_executor_off_without_and_bounded(plane, tmp_path, monkeypatch):
     p, url = plane
     monkeypatch.setenv("AGENTCO_HUB_SECRET", SECRET)
     p.items = [item(f"w-{i}") for i in range(5)]
     beads = Beads(tmp_path / "tasks.jsonl")
-    assert intake(_Orch(_cfg(tmp_path, url), beads)) == [] and len(p.items) == 5
+    assert intake(_Orch(_cfg(tmp_path, url), beads)) == [] and len(p.items) == 5   # no executor: off
+    assert intake(_Orch(_cfg(tmp_path, url, executor="claude", intake=False), beads)) == []   # explicit off
     got = intake(_Orch(_cfg(tmp_path, url, intake=True, intake_max_open=2), beads))
     assert len(got) == 2 and len(p.items) == 3
     assert intake(_Orch(_cfg(tmp_path, url, intake=True, intake_max_open=2), beads)) == []   # full

@@ -3666,6 +3666,154 @@ def hub_sync(ctx):
     click.echo(f"Reported {len(receipts)} outcome(s).")
 
 
+# --------------------------------------------------------------------------- #
+# work — human work items, synced both ways with the hub (hub ADR 0019)
+# --------------------------------------------------------------------------- #
+
+
+@main.group("work")
+def work():
+    """Work items for people: create, list and answer them. Synced with the hub when one is configured."""
+
+
+def _work_sync(ctx, beads, *, quiet: bool = False):
+    """Best-effort sync after a local change; the cycle retries whatever this misses."""
+    from .hub_client import HubRefusal, HubUnreachable, client_from_config
+    from .hub_sync import sync
+    config = Config.load(ctx.obj["config_path"])
+    if not config.hub.url or not config.hub.sync:
+        return None
+    try:
+        client = client_from_config(config)
+        return sync(client, beads, config.hub.human) if client else None
+    except (HubRefusal, HubUnreachable) as e:
+        if not quiet:
+            click.echo(f"(hub not synced: {e}; the next cycle retries)", err=True)
+        return None
+
+
+def _work_bead(beads, ref):
+    """A bead by its local id, or by the hub item id it is linked to."""
+    from .hub_sync import info_of
+    task = beads.get(ref)
+    if task is None:
+        task = next((t for t in beads.list() if info_of(t).get("item_id") == ref), None)
+    if task is None:
+        raise click.ClickException(f"no work item {ref!r}")
+    return task
+
+
+@work.command("new")
+@click.argument("title")
+@click.option("--assign", "who", default=None,
+              help="Who it is for (a person). Default: hub.human, else $USER.")
+@click.option("--kind", type=click.Choice(["task", "decision"]), default="task", show_default=True)
+@click.option("--body", default=None, help="The item's description.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def work_new(ctx, title, who, kind, body, as_json):
+    """File a work item for a person. Goes to the hub too when one is configured."""
+    from .hub_sync import info_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    name = who or config.hub.human or os.environ.get("USER") or "me"
+    task = beads.create(title=title, description=body or title, assigned_to=f"human:{name}",
+                        source="work-cli", metadata={"work_kind": kind})
+    _work_sync(ctx, beads)
+    task = beads.get(task.id) or task
+    item_id = info_of(task).get("item_id")
+    if as_json:
+        click.echo(json.dumps({"id": task.id, "hubItem": item_id, "assignee": name, "kind": kind}))
+    else:
+        click.echo(f"{task.id}  {kind} for {name}: {title}" + (f"  (hub {item_id})" if item_id else ""))
+
+
+@work.command("list")
+@click.option("--all", "show_all", is_flag=True, help="Include finished items.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def work_list(ctx, show_all, as_json):
+    """Human work items on this node and where each stands with the hub."""
+    from .hub_sync import human_name, info_of, kind_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    rows = []
+    for t in beads.list():
+        if human_name(t) is None or (t.metadata or {}).get("hub"):
+            continue
+        if not show_all and t.status.value in ("done", "skipped", "cancelled", "failed"):
+            continue
+        info = info_of(t)
+        rows.append({"id": t.id, "title": t.title, "kind": kind_of(t), "status": t.status.value,
+                     "assignee": human_name(t), "hubItem": info.get("item_id"),
+                     "synced": bool(info.get("item_id")), "error": info.get("error"),
+                     "snoozedUntil": (t.metadata or {}).get("snoozed_until")})
+    if as_json:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        click.echo("no open work items")
+    for r in rows:
+        hub = f"hub {r['hubItem']}" if r["hubItem"] else "local only"
+        err = f"  ! {r['error']}" if r["error"] else ""
+        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){err}")
+
+
+@work.command("done")
+@click.argument("ref")
+@click.option("--result", "-r", default=None)
+@click.pass_context
+def work_done(ctx, ref, result):
+    """Complete a work item and report it to the hub."""
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    from .humans import is_human_assigned
+    if not is_human_assigned(task):
+        raise click.ClickException(f"{task.id} is not a person's work item")
+    beads.report_result(task.id, task.lease_attempt, TaskStatus.DONE, result=result)
+    click.echo(f"done: {task.id}")
+    _work_sync(ctx, beads)
+
+
+@work.command("decline")
+@click.argument("ref")
+@click.option("--reason", default=None)
+@click.pass_context
+def work_decline(ctx, ref, reason):
+    """Decline a work item: it is closed here and returns to the hub's pool."""
+    from .humans import TaskStateError, decline_task
+    from .hub_sync import info_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    try:
+        # linked items are the hub's now: never requeue them locally for an agent
+        decline_task(beads, task.id, reason, terminal=bool(info_of(task).get("item_id")))
+    except TaskStateError as e:
+        raise click.ClickException(str(e))
+    click.echo(f"declined: {task.id}")
+    _work_sync(ctx, beads)
+
+
+@work.command("snooze")
+@click.argument("ref")
+@click.argument("interval", default="1d")
+@click.pass_context
+def work_snooze(ctx, ref, interval):
+    """Hide a work item from `me` for INTERVAL (e.g. 2d) and tell the hub."""
+    from .humans import TaskStateError, snooze_task
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    try:
+        snooze_task(beads, task.id, interval)
+    except (ValueError, TaskStateError) as e:
+        raise click.ClickException(str(e))
+    click.echo(f"snoozed: {task.id} for {interval}")
+    _work_sync(ctx, beads)
+
+
 @main.group("memory")
 def memory_group():
     """Shared memory on the hub (EXPERIMENTAL; the hub has it off by default).
