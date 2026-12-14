@@ -8,6 +8,17 @@ versioning.
 
 ### Added
 
+- Work items both ways with the hub (hub ADR 0019): `HubClient.create_work`, `list_work`, `resolve`; a
+  per-cycle sync (`hub_sync.py`) that files human beads up, reports done, decline and snooze, and mirrors the
+  human's hub items down; `agentic-co work new|list|done|decline|snooze`. Config `hub.human`, `hub.sync`.
+  See `docs/work-sync.md`.
+
+### Changed
+
+- `hub.intake` is now on by default when `hub.url` and `hub.executor` are both set; `intake: false` turns it off.
+
+### Added
+
 - `install.sh` and the `release.yml` workflow: install from a tagged GitHub Release
   (wheel verified against `SHA256SUMS`) without cloning.
 - `agentic-co upgrade [--version vX.Y.Z] [--dry-run] [--restart CMD]` and
