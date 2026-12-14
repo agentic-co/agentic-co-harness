@@ -35,6 +35,7 @@ from .routing_eval import (
 )
 from . import schedules as schedules_mod
 from . import usage as usage_mod
+from .upgrade import installed_version as _installed_version
 
 
 @click.group()
@@ -42,6 +43,9 @@ from . import usage as usage_mod
     "--config", "-c", default=None, envvar=CONFIG_ENV_VAR,
     help="Config file path. Default: $AGENTIC_CO_CONFIG, else the nearest "
          "config.yaml found searching upward from the current directory.",
+)
+@click.version_option(
+    version=_installed_version(), prog_name="agentic-co", message="%(prog)s %(version)s"
 )
 @click.pass_context
 def main(ctx, config: str | None):
@@ -1869,6 +1873,43 @@ def prime(ctx, check_only: bool):
         click.echo(f"❌ {e}", err=True)
         sys.exit(1)
     click.echo(f"Wrote {written} ({written.stat().st_size} bytes)")
+
+
+@main.command()
+@click.option("--version", "version", default=None,
+              help="Release to install, e.g. v1.2.3. Default: the latest release.")
+@click.option("--dry-run", is_flag=True, help="Print the plan; change nothing.")
+@click.option("--restart", "restart", multiple=True,
+              help="Command to run after the install to restart a long-running process "
+                   "you supervise (repeatable), e.g. 'systemctl --user restart my-daemon'. "
+                   "Nothing is restarted unless you name it.")
+def upgrade(version: str | None, dry_run: bool, restart: tuple[str, ...]):
+    """Install a tagged GitHub Release over this install, then run doctor.
+
+    Downloads the release wheel, verifies it against the release's SHA256SUMS,
+    installs it into the environment this command runs from, runs any
+    --restart commands, then `doctor`. Node config, credentials and state are
+    never touched. Scheduled `cycle` jobs pick up the new code on their next
+    run; only a long-running `daemon` needs a restart.
+    """
+    from . import upgrade as up
+
+    try:
+        plan = up.build_plan(version=version, restart=restart)
+        for line in plan.describe():
+            click.echo(line)
+        if dry_run:
+            click.echo("dry run: nothing changed")
+            return
+        if plan.target == plan.current:
+            click.echo(f"already at {plan.current}; reinstalling the verified wheel")
+        code = up.execute(plan)
+    except up.UpgradeError as e:
+        click.echo(f"upgrade failed: {e}", err=True)
+        sys.exit(1)
+    if not restart:
+        click.echo("note: no --restart given; a running `agentic-co daemon` still runs the old code")
+    sys.exit(code)
 
 
 @main.command()
