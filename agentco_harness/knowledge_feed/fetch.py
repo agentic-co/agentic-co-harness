@@ -67,6 +67,7 @@ class Entry:
     published: str  # YYYY-MM-DD or ""
     author: str
     body: str  # plain text
+    og_type: str = ""
 
 
 def _local(tag: str) -> str:
@@ -174,6 +175,7 @@ def parse_page(html_text: str, url: str) -> Entry:
         published=_date(m.meta.get("article:published_time") or m.meta.get("date") or m.meta.get("og:updated_time")),
         author=clean_text(m.meta.get("author") or m.meta.get("article:author") or ""),
         body=clean_text(html_text),
+        og_type=(m.meta.get("og:type") or "").lower(),
     )
 
 

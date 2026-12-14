@@ -131,7 +131,10 @@ def run_knowledge_feed(
                     res.skipped_seen += 1
                     continue
                 try:
-                    entries.append(F.parse_page(fetcher(link), link))
+                    e = F.parse_page(fetcher(link), link)
+                    if e.og_type and e.og_type != "article":
+                        continue  # category / landing page, not a post
+                    entries.append(e)
                 except F.FetchError:
                     res.errors += 1
                     res.source_errors.append(f"{sname}:page")

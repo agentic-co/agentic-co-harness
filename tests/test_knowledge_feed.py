@@ -224,3 +224,11 @@ def test_handler_registered_and_reports(tmp_path, monkeypatch):
 
     assert pf.handle_knowledge_feed(Orch(), Task(), NOW) is False
     assert json.loads(Orch.beads.calls[0][1]["result"])["code"] == "ValueError"
+
+
+def test_index_skips_non_article_landing_pages(tmp_path):
+    landing = PAGE.replace("<head>", '<head><meta property="og:type" content="website">')
+    post = PAGE.replace("<head>", '<head><meta property="og:type" content="article">')
+    pages = {"https://example.com/eng": INDEX, "https://example.com/eng/one": post, "https://example.com/eng/two": landing}
+    c = cfg(tmp_path, sources=[UrlSource(kind="index", url="https://example.com/eng", link_pattern=r"^/eng/")])
+    assert run_knowledge_feed(c, now=NOW, fetcher=fake(pages)).created == 1
