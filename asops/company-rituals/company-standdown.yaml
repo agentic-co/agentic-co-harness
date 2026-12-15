@@ -1,0 +1,94 @@
+# Company standdown: company-generic. The node's own config (`extension_settings.ritual`) names what to read;
+# the output is work items on the node's own hub, so the person's ritual view (hub ADR 0018) shows them.
+# Nothing here names a company, and nothing here reads or writes another node.
+# Gates run with the node directory as cwd; the run's files are in ./ritual.
+asop_id: company-standdown
+title: Company standdown
+task_type: ritual
+purpose: >-
+  Close the day for this company: what got done, what carries over, and what the person must decide before tomorrow.
+trigger: >-
+  Scheduled 19:30 local, every day, by the node's scheduler. The window is that day's 04:00 to now.
+inputs:
+- name: date
+  description: the calendar day this run covers, YYYY-MM-DD
+outcomes:
+- FILED
+- NOTHING_TO_ASK
+- FAILED_VISIBLE
+roles:
+  collector:
+    kind: agent
+  composer:
+    kind: agent
+  publisher:
+    kind: agent
+steps:
+- step: 1
+  name: gather
+  role: collector
+  purpose: Read every source this node's config declares, once and read-only, and record what could not be read.
+  entry_check: The date input is set.
+  inputs: date; the node's `extension_settings.ritual` config.
+  definition_of_done: >-
+    ritual/context.json holds one entry per configured source, each with a status of ok, stale or
+    unverified and a detail line. Nothing outside this node was read and nothing was written but that file.
+  validation: Every source is present with a status; none is silently missing.
+  write_back: ritual/context.json, by `agentic-co ritual gather standdown --period <date> --dir ritual`
+  common_mistakes:
+  - Leaving a source out when it fails. A failed source is an entry with status unverified.
+  - Reading anything the node's config does not name.
+  - Composing the report here. Gathering reads; the next step writes.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co ritual check context --dir ritual
+    timeout_s: 120
+- step: 2
+  name: compose
+  role: composer
+  purpose: >-
+    From the context, write the decisions that cannot wait for tomorrow (options, pros, cons) and the follow-ups for what carries over. Done items are read from the hub's done-since list, so do not restate them as proposals.
+  entry_check: The gather gate passed.
+  inputs: ritual/context.json.
+  definition_of_done: >-
+    ritual/proposals.json is an object with `ritual` and `period` copied from context.json,
+    `decisions` (each: title, a summary of at most 500 characters, and at least two options, each with
+    a label, at least one pro and at least one con), `followups` (each: title, optional body), and
+    `source_notes` naming every source that was not ok. At most seven decisions and ten follow-ups.
+    An empty proposals file is a valid answer when nothing needs the person.
+  validation: The checker refuses a decision with no summary, fewer than two options, or an option with no pro or con.
+  write_back: ritual/proposals.json
+  common_mistakes:
+  - Writing a decision with one real option and a strawman. If there is no real choice, it is a follow-up.
+  - Quoting raw message or ticket bodies. A summary says what the person must know to choose, in the composer's words.
+  - Listing a source that was not read as having nothing to report. Not read is unverified.
+  - Turning a statistic into a decision. A decision is a choice only the person can make.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co ritual check proposals --dir ritual
+    timeout_s: 60
+- step: 3
+  name: file
+  role: publisher
+  purpose: >-
+    Put each decision and follow-up on this node's hub as a work item for the person, once.
+  entry_check: The compose gate passed.
+  inputs: ritual/proposals.json.
+  definition_of_done: >-
+    Every proposal is a work item for the person on this node (decisions as `decision` items carrying
+    their summary and options, follow-ups as tasks), under a key made from the ritual, period and title,
+    so a re-run files nothing twice. ritual/filed.json lists each with its local id and, once synced,
+    its hub item id.
+  validation: The checker reads filed.json and counts the items against the proposals.
+  write_back: This node's work queue and hub, and ritual/filed.json, by `agentic-co ritual file --dir ritual` (add `--dry-run` first to see what would be filed)
+  common_mistakes:
+  - Filing by hand with `work new` and a different title. The ritual file verb is what makes a re-run a no-op.
+  - Sending anything to a channel. The only output is work items.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co ritual check filed --dir ritual
+    timeout_s: 120
+proposals: []

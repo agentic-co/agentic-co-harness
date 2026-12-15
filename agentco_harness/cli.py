@@ -3709,16 +3709,29 @@ def _work_bead(beads, ref):
               help="Who it is for (a person). Default: hub.human, else $USER.")
 @click.option("--kind", type=click.Choice(["task", "decision"]), default="task", show_default=True)
 @click.option("--body", default=None, help="The item's description.")
+@click.option("--summary", default=None, help="Decisions: one short paragraph the person reads first.")
+@click.option("--option", "options", multiple=True,
+              help="Decisions: LABEL[|PRO;PRO[|CON;CON]], repeatable. What the person chooses between.")
+@click.option("--key", "natural_key", default=None,
+              help="Idempotency key: filing the same key twice returns the first item.")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
-def work_new(ctx, title, who, kind, body, as_json):
+def work_new(ctx, title, who, kind, body, summary, options, natural_key, as_json):
     """File a work item for a person. Goes to the hub too when one is configured."""
-    from .hub_sync import info_of
+    from .hub_sync import info_of, parse_option
     config = Config.load(ctx.obj["config_path"])
     beads = open_lifecycle(config.tasks_path)
     name = who or config.hub.human or os.environ.get("USER") or "me"
+    metadata: dict = {"work_kind": kind}
+    if summary:
+        metadata["work_summary"] = summary
+    if options:
+        try:
+            metadata["work_options"] = [parse_option(o) for o in options]
+        except ValueError as e:
+            raise click.ClickException(str(e))
     task = beads.create(title=title, description=body or title, assigned_to=f"human:{name}",
-                        source="work-cli", metadata={"work_kind": kind})
+                        source="work-cli", metadata=metadata, natural_key=natural_key)
     _work_sync(ctx, beads)
     task = beads.get(task.id) or task
     item_id = info_of(task).get("item_id")
@@ -3898,6 +3911,10 @@ def memory_search_cmd(ctx, query, cold, as_json):
 from .partition import partition_group  # noqa: E402
 
 main.add_command(partition_group)
+
+from .ritual import ritual_group  # noqa: E402
+
+main.add_command(ritual_group)
 
 from .connections import build_connect_group  # noqa: E402
 
