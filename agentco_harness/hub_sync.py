@@ -102,6 +102,37 @@ def _fail(report: SyncReport, beads: Beads, task: Task, e: Exception) -> None:
 
 # ------------------------------------------------------------------ UP
 
+def parse_option(text: str) -> dict:
+    """`LABEL|PRO;PRO|CON;CON` as the hub's option shape. Pros and cons are optional."""
+    label, _, rest = text.partition("|")
+    pros, _, cons = rest.partition("|")
+    if not label.strip():
+        raise ValueError(f"an option needs a label: {text!r}")
+    split = lambda v: [x.strip() for x in v.split(";") if x.strip()]  # noqa: E731
+    return {"label": label.strip(), "pros": split(pros), "cons": split(cons)}
+
+
+def _up_metadata(client: HubClient, task: Task) -> dict:
+    """What a person's item carries to the hub.
+
+    A decision also carries the two fields a person needs to choose, `summary` and
+    `options` (the hub's ritual view reads exactly these, hub ADR 0018), and is marked
+    with both `work_kind` (this runtime's own word) and `kind` (the ritual convention),
+    so a hub that reads only one still lists it as a decision.
+    """
+    meta = task.metadata or {}
+    kind = kind_of(task)
+    out: dict = {"work_kind": kind, "description": (task.description or "")[:4000],
+                 "runtime": client.actor}
+    if kind == "decision":
+        out["kind"] = "decision"
+    if isinstance(meta.get("work_summary"), str) and meta["work_summary"]:
+        out["summary"] = meta["work_summary"][:1000]
+    if isinstance(meta.get("work_options"), list) and meta["work_options"]:
+        out["options"] = meta["work_options"][:10]
+    return out
+
+
 def file_up(client: HubClient, beads: Beads, report: SyncReport) -> None:
     for task in beads.list():
         if task.status not in _OPEN or not is_human_assigned(task):
@@ -114,8 +145,7 @@ def file_up(client: HubClient, beads: Beads, report: SyncReport) -> None:
         try:
             made = client.create_work(
                 task.title, natural_key=own_key(client, task), assigned_agent=name,
-                metadata={"work_kind": kind_of(task), "description": (task.description or "")[:4000],
-                          "runtime": client.actor})
+                metadata=_up_metadata(client, task))
         except HubRefusal as e:
             _fail(report, beads, task, e)
             continue

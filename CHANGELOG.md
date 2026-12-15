@@ -8,6 +8,11 @@ versioning.
 
 ### Added
 
+- Company rituals: `agentic-co ritual gather|check|file|run` and the generic ASOPs `company-standup`,
+  `company-standdown` and `company-weekly-retro` (`asops/company-rituals/`). Each node reads only the sources its
+  own `extension_settings.ritual` config names and files decisions (with summary and options) and follow-ups as work
+  items for the person on its own hub, idempotently. `work new` takes `--summary`, `--option` and `--key`; a decision
+  is filed with `kind: decision`, its summary and its options so the hub's ritual view lists it.
 - Work items both ways with the hub (hub ADR 0019): `HubClient.create_work`, `list_work`, `resolve`; a
   per-cycle sync (`hub_sync.py`) that files human beads up, reports done, decline and snooze, and mirrors the
   human's hub items down; `agentic-co work new|list|done|decline|snooze`. Config `hub.human`, `hub.sync`.
