@@ -64,6 +64,17 @@ green ([details](scripts/e2e/README.md)):
 
 ## Install
 
+From a release (no clone; macOS, Linux, or WSL2):
+
+```sh
+curl -fsSL https://github.com/agentic-co/agentic-co-harness/releases/latest/download/install.sh | sh
+agentic-co --version
+agentic-co upgrade --dry-run     # later: agentic-co upgrade
+```
+
+The installer verifies the wheel against the release's `SHA256SUMS`. Details,
+pinning, restarts and WSL2: [`docs/runbooks/install-and-upgrade.md`](docs/runbooks/install-and-upgrade.md).
+
 **To use it on a machine, follow [`docs/install.md`](docs/install.md).** It is
 written so a person or a coding agent can follow it step by step: requirements,
 install, first node, what `doctor` should print on a fresh node, a first task.

@@ -1,0 +1,410 @@
+{
+ "config": {
+  "me": "U_ME",
+  "keywords": [
+   "approve",
+   "blocker"
+  ],
+  "tracked_threads": [
+   "T1"
+  ]
+ },
+ "items": [
+  {
+   "id": 1,
+   "container_id": "C1",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Can you look at the report today?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 2,
+   "container_id": "C2",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Need your sign-off on the plan",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 3,
+   "container_id": "C3",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Please send the numbers when ready",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 4,
+   "container_id": "C4",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Quick question about the schedule?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 5,
+   "container_id": "C5",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Waiting on your decision for item five",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 6,
+   "container_id": "C6",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Could you review my draft",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 7,
+   "container_id": "C7",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Let me know if Friday works",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 8,
+   "container_id": "C8",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Do you have a minute to talk?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 9,
+   "container_id": "C9",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI I changed the meeting room",
+   "truth": "fyi"
+  },
+  {
+   "id": 10,
+   "container_id": "C10",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "thanks!",
+   "truth": "noise"
+  },
+  {
+   "id": 11,
+   "container_id": "C11",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "ok",
+   "truth": "noise"
+  },
+  {
+   "id": 12,
+   "container_id": "C12",
+   "container_kind": "dm",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI shipping delayed one day",
+   "truth": "fyi"
+  },
+  {
+   "id": 13,
+   "container_id": "C13",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Hey, can you confirm the date?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 14,
+   "container_id": "C14",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Please weigh in on the proposal",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 15,
+   "container_id": "C15",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Need an answer on the vendor choice",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 16,
+   "container_id": "C16",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Can you take this one?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 17,
+   "container_id": "C17",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Your input needed on the rollout",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 18,
+   "container_id": "C18",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Are you able to join the call?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 19,
+   "container_id": "C19",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "FYI the doc moved to a new folder",
+   "truth": "fyi"
+  },
+  {
+   "id": 20,
+   "container_id": "C20",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": true,
+   "text": "Heads up, maintenance tonight",
+   "truth": "fyi"
+  },
+  {
+   "id": 21,
+   "container_id": "T1",
+   "container_kind": "thread",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Following up, did you see this?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 22,
+   "container_id": "T1",
+   "container_kind": "thread",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "I updated the ticket, thoughts",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 23,
+   "container_id": "T1",
+   "container_kind": "thread",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI closing this out",
+   "truth": "fyi"
+  },
+  {
+   "id": 24,
+   "container_id": "C24",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Please approve the request",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 25,
+   "container_id": "C25",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "This is a blocker for the release",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 26,
+   "container_id": "C26",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Need someone to approve the budget line",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 27,
+   "container_id": "C27",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Approved items list attached FYI",
+   "truth": "fyi"
+  },
+  {
+   "id": 28,
+   "container_id": "C28",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Does anyone know who owns the pipeline config?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 29,
+   "container_id": "C29",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Is the staging site down for everyone?",
+   "truth": "needs_reply"
+  },
+  {
+   "id": 30,
+   "container_id": "C30",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI the build is green again",
+   "truth": "fyi"
+  },
+  {
+   "id": 31,
+   "container_id": "C31",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI new hire starts Monday",
+   "truth": "fyi"
+  },
+  {
+   "id": 32,
+   "container_id": "C32",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI holiday schedule posted",
+   "truth": "fyi"
+  },
+  {
+   "id": 33,
+   "container_id": "C33",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "FYI release notes published",
+   "truth": "fyi"
+  },
+  {
+   "id": 34,
+   "container_id": "C34",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "TIL a handy trick for log filtering",
+   "truth": "knowledge"
+  },
+  {
+   "id": 35,
+   "container_id": "C35",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Useful doc on retry patterns",
+   "truth": "knowledge"
+  },
+  {
+   "id": 36,
+   "container_id": "C36",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "TIL how the cache invalidation works",
+   "truth": "knowledge"
+  },
+  {
+   "id": 37,
+   "container_id": "C37",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "Write-up: lessons from the migration",
+   "truth": "knowledge"
+  },
+  {
+   "id": 38,
+   "container_id": "C38",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "lol",
+   "truth": "noise"
+  },
+  {
+   "id": 39,
+   "container_id": "C39",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "good morning all",
+   "truth": "noise"
+  },
+  {
+   "id": 40,
+   "container_id": "C40",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "thumbs up",
+   "truth": "noise"
+  },
+  {
+   "id": 41,
+   "container_id": "C41",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "random meme link",
+   "truth": "noise"
+  },
+  {
+   "id": 42,
+   "container_id": "C42",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "coffee anyone",
+   "truth": "noise"
+  },
+  {
+   "id": 43,
+   "container_id": "C43",
+   "container_kind": "channel",
+   "author": "U_OTHER",
+   "addressed_to_me": false,
+   "text": "happy friday",
+   "truth": "noise"
+  },
+  {
+   "id": 44,
+   "container_id": "C44",
+   "container_kind": "dm",
+   "author": "U_ME",
+   "addressed_to_me": false,
+   "text": "Sent the file over",
+   "truth": "noise"
+  }
+ ]
+}

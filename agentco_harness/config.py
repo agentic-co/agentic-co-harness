@@ -165,10 +165,20 @@ class HubConfig:
     #: (a node opts in); anything outside is refused `workdir_outside_roots`
     #: before the executor starts (docs/v1-scope.md A8).
     workdir_roots: list[str] = field(default_factory=list)
-    #: Pull on each cycle without a manual `hub pull`. Off by default per node.
-    intake: bool = False
+    #: Pull on each cycle without a manual `hub pull`. Unset (None) means ON when
+    #: a hub is configured AND `executor` names the local backend that runs what is
+    #: pulled (without one a pulled bead is undispatchable, see `executor`); an
+    #: explicit false turns it off.
+    intake: bool | None = None
     #: Most hub items this node holds unfinished; intake pulls up to the gap.
     intake_max_open: int = 3
+    #: The hub actor name of the person this runtime acts for. Hub items assigned to
+    #: them are mirrored as local human beads (`agentic-co me`), and their answers
+    #: (done, decline, snooze) are reported back. Unset: nothing is mirrored down.
+    human: str | None = None
+    #: Sync work items with the hub each cycle: file local human beads up, report
+    #: their status, and mirror the human's hub items down. Needs `url`.
+    sync: bool = True
 
     @property
     def enabled(self) -> bool:
@@ -765,7 +775,7 @@ class Config:
 
         if "hub" in data:
             hub = data["hub"] or {}
-            _warn_unknown_nested("hub", hub, {"url", "actor", "secret_env", "timeout_s", "lease_ttl_s", "executor", "workdir_roots", "intake", "intake_max_open"}, path)
+            _warn_unknown_nested("hub", hub, {"url", "actor", "secret_env", "timeout_s", "lease_ttl_s", "executor", "workdir_roots", "intake", "intake_max_open", "human", "sync"}, path)
             roots = hub.get("workdir_roots") or []
             if not isinstance(roots, list):
                 raise ValueError("`hub.workdir_roots:` must be a list of directories")
@@ -776,8 +786,10 @@ class Config:
                 timeout_s=int(hub.get("timeout_s", 30)), lease_ttl_s=int(hub.get("lease_ttl_s", 3600)),
                 executor=hub.get("executor"),
                 workdir_roots=[str(r) for r in roots],
-                intake=bool(hub.get("intake", False)),
+                intake=(bool(hub["intake"]) if hub.get("intake") is not None else None),
                 intake_max_open=int(hub.get("intake_max_open", 3)),
+                human=(str(hub["human"]) if hub.get("human") else None),
+                sync=bool(hub.get("sync", True)),
             )
 
         if "extensions" in data:

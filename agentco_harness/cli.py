@@ -35,6 +35,7 @@ from .routing_eval import (
 )
 from . import schedules as schedules_mod
 from . import usage as usage_mod
+from .upgrade import installed_version as _installed_version
 
 
 @click.group()
@@ -42,6 +43,9 @@ from . import usage as usage_mod
     "--config", "-c", default=None, envvar=CONFIG_ENV_VAR,
     help="Config file path. Default: $AGENTIC_CO_CONFIG, else the nearest "
          "config.yaml found searching upward from the current directory.",
+)
+@click.version_option(
+    version=_installed_version(), prog_name="agentic-co", message="%(prog)s %(version)s"
 )
 @click.pass_context
 def main(ctx, config: str | None):
@@ -1872,6 +1876,43 @@ def prime(ctx, check_only: bool):
 
 
 @main.command()
+@click.option("--version", "version", default=None,
+              help="Release to install, e.g. v1.2.3. Default: the latest release.")
+@click.option("--dry-run", is_flag=True, help="Print the plan; change nothing.")
+@click.option("--restart", "restart", multiple=True,
+              help="Command to run after the install to restart a long-running process "
+                   "you supervise (repeatable), e.g. 'systemctl --user restart my-daemon'. "
+                   "Nothing is restarted unless you name it.")
+def upgrade(version: str | None, dry_run: bool, restart: tuple[str, ...]):
+    """Install a tagged GitHub Release over this install, then run doctor.
+
+    Downloads the release wheel, verifies it against the release's SHA256SUMS,
+    installs it into the environment this command runs from, runs any
+    --restart commands, then `doctor`. Node config, credentials and state are
+    never touched. Scheduled `cycle` jobs pick up the new code on their next
+    run; only a long-running `daemon` needs a restart.
+    """
+    from . import upgrade as up
+
+    try:
+        plan = up.build_plan(version=version, restart=restart)
+        for line in plan.describe():
+            click.echo(line)
+        if dry_run:
+            click.echo("dry run: nothing changed")
+            return
+        if plan.target == plan.current:
+            click.echo(f"already at {plan.current}; reinstalling the verified wheel")
+        code = up.execute(plan)
+    except up.UpgradeError as e:
+        click.echo(f"upgrade failed: {e}", err=True)
+        sys.exit(1)
+    if not restart:
+        click.echo("note: no --restart given; a running `agentic-co daemon` still runs the old code")
+    sys.exit(code)
+
+
+@main.command()
 @click.option(
     "--class",
     "classes",
@@ -3625,6 +3666,167 @@ def hub_sync(ctx):
     click.echo(f"Reported {len(receipts)} outcome(s).")
 
 
+# --------------------------------------------------------------------------- #
+# work — human work items, synced both ways with the hub (hub ADR 0019)
+# --------------------------------------------------------------------------- #
+
+
+@main.group("work")
+def work():
+    """Work items for people: create, list and answer them. Synced with the hub when one is configured."""
+
+
+def _work_sync(ctx, beads, *, quiet: bool = False):
+    """Best-effort sync after a local change; the cycle retries whatever this misses."""
+    from .hub_client import HubRefusal, HubUnreachable, client_from_config
+    from .hub_sync import sync
+    config = Config.load(ctx.obj["config_path"])
+    if not config.hub.url or not config.hub.sync:
+        return None
+    try:
+        client = client_from_config(config)
+        return sync(client, beads, config.hub.human) if client else None
+    except (HubRefusal, HubUnreachable) as e:
+        if not quiet:
+            click.echo(f"(hub not synced: {e}; the next cycle retries)", err=True)
+        return None
+
+
+def _work_bead(beads, ref):
+    """A bead by its local id, or by the hub item id it is linked to."""
+    from .hub_sync import info_of
+    task = beads.get(ref)
+    if task is None:
+        task = next((t for t in beads.list() if info_of(t).get("item_id") == ref), None)
+    if task is None:
+        raise click.ClickException(f"no work item {ref!r}")
+    return task
+
+
+@work.command("new")
+@click.argument("title")
+@click.option("--assign", "who", default=None,
+              help="Who it is for (a person). Default: hub.human, else $USER.")
+@click.option("--kind", type=click.Choice(["task", "decision"]), default="task", show_default=True)
+@click.option("--body", default=None, help="The item's description.")
+@click.option("--summary", default=None, help="Decisions: one short paragraph the person reads first.")
+@click.option("--option", "options", multiple=True,
+              help="Decisions: LABEL[|PRO;PRO[|CON;CON]], repeatable. What the person chooses between.")
+@click.option("--key", "natural_key", default=None,
+              help="Idempotency key: filing the same key twice returns the first item.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def work_new(ctx, title, who, kind, body, summary, options, natural_key, as_json):
+    """File a work item for a person. Goes to the hub too when one is configured."""
+    from .hub_sync import info_of, parse_option
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    name = who or config.hub.human or os.environ.get("USER") or "me"
+    metadata: dict = {"work_kind": kind}
+    if summary:
+        metadata["work_summary"] = summary
+    if options:
+        try:
+            metadata["work_options"] = [parse_option(o) for o in options]
+        except ValueError as e:
+            raise click.ClickException(str(e))
+    task = beads.create(title=title, description=body or title, assigned_to=f"human:{name}",
+                        source="work-cli", metadata=metadata, natural_key=natural_key)
+    _work_sync(ctx, beads)
+    task = beads.get(task.id) or task
+    item_id = info_of(task).get("item_id")
+    if as_json:
+        click.echo(json.dumps({"id": task.id, "hubItem": item_id, "assignee": name, "kind": kind}))
+    else:
+        click.echo(f"{task.id}  {kind} for {name}: {title}" + (f"  (hub {item_id})" if item_id else ""))
+
+
+@work.command("list")
+@click.option("--all", "show_all", is_flag=True, help="Include finished items.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def work_list(ctx, show_all, as_json):
+    """Human work items on this node and where each stands with the hub."""
+    from .hub_sync import human_name, info_of, kind_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    rows = []
+    for t in beads.list():
+        if human_name(t) is None or (t.metadata or {}).get("hub"):
+            continue
+        if not show_all and t.status.value in ("done", "skipped", "cancelled", "failed"):
+            continue
+        info = info_of(t)
+        rows.append({"id": t.id, "title": t.title, "kind": kind_of(t), "status": t.status.value,
+                     "assignee": human_name(t), "hubItem": info.get("item_id"),
+                     "synced": bool(info.get("item_id")), "error": info.get("error"),
+                     "snoozedUntil": (t.metadata or {}).get("snoozed_until")})
+    if as_json:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        click.echo("no open work items")
+    for r in rows:
+        hub = f"hub {r['hubItem']}" if r["hubItem"] else "local only"
+        err = f"  ! {r['error']}" if r["error"] else ""
+        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){err}")
+
+
+@work.command("done")
+@click.argument("ref")
+@click.option("--result", "-r", default=None)
+@click.pass_context
+def work_done(ctx, ref, result):
+    """Complete a work item and report it to the hub."""
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    from .humans import is_human_assigned
+    if not is_human_assigned(task):
+        raise click.ClickException(f"{task.id} is not a person's work item")
+    beads.report_result(task.id, task.lease_attempt, TaskStatus.DONE, result=result)
+    click.echo(f"done: {task.id}")
+    _work_sync(ctx, beads)
+
+
+@work.command("decline")
+@click.argument("ref")
+@click.option("--reason", default=None)
+@click.pass_context
+def work_decline(ctx, ref, reason):
+    """Decline a work item: it is closed here and returns to the hub's pool."""
+    from .humans import TaskStateError, decline_task
+    from .hub_sync import info_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    try:
+        # linked items are the hub's now: never requeue them locally for an agent
+        decline_task(beads, task.id, reason, terminal=bool(info_of(task).get("item_id")))
+    except TaskStateError as e:
+        raise click.ClickException(str(e))
+    click.echo(f"declined: {task.id}")
+    _work_sync(ctx, beads)
+
+
+@work.command("snooze")
+@click.argument("ref")
+@click.argument("interval", default="1d")
+@click.pass_context
+def work_snooze(ctx, ref, interval):
+    """Hide a work item from `me` for INTERVAL (e.g. 2d) and tell the hub."""
+    from .humans import TaskStateError, snooze_task
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    task = _work_bead(beads, ref)
+    try:
+        snooze_task(beads, task.id, interval)
+    except (ValueError, TaskStateError) as e:
+        raise click.ClickException(str(e))
+    click.echo(f"snoozed: {task.id} for {interval}")
+    _work_sync(ctx, beads)
+
+
 @main.group("memory")
 def memory_group():
     """Shared memory on the hub (EXPERIMENTAL; the hub has it off by default).
@@ -3709,6 +3911,10 @@ def memory_search_cmd(ctx, query, cold, as_json):
 from .partition import partition_group  # noqa: E402
 
 main.add_command(partition_group)
+
+from .ritual import ritual_group  # noqa: E402
+
+main.add_command(ritual_group)
 
 from .connections import build_connect_group  # noqa: E402
 
