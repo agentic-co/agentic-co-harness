@@ -1363,6 +1363,27 @@ def run_claude_task(
     return _run_proc(_base_cmd(claude_bin, max_turns, model), prompt, timeout, claude_bin, cwd=cwd)
 
 
+#: No built-in tools and no MCP server: the child can only answer in text.
+NO_TOOL_ARGS = ("--tools", "", "--strict-mcp-config")
+
+
+def run_claude_text_only(
+    prompt: str,
+    timeout: int = DEFAULT_TIMEOUT,
+    max_turns: int = 2,
+    claude_bin: str = "claude",
+    model: str | None = None,
+    cwd: str | None = None,
+) -> ExecResult:
+    """`run_claude_task` for a prompt that carries untrusted text.
+
+    Same metered boundary, same env and identity, but the child is given no tools at all, so
+    nothing the text says can make it read, write or send anything.
+    """
+    cmd = [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS]
+    return _run_proc(cmd, prompt, timeout, claude_bin, cwd=cwd)
+
+
 def _prime_block(config_path: str | Path | None) -> str:
     """The node's cached PRIME.md, prepended to a bead prompt (or "").
 

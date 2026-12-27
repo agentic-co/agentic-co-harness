@@ -8,6 +8,10 @@ versioning.
 
 ### Added
 
+- Owed replies (off by default): `agentic-co owed run|draft|list` and the ASOPs `owed-reply-track` and
+  `owed-reply-draft` (`asops/owed-replies/`). What the inbox triage says is waiting on you becomes one work item
+  per conversation, closed when you reply; urgent or old ones get a draft with evidence, never sent.
+  See `docs/owed-replies.md`.
 - Company rituals: `agentic-co ritual gather|check|file|run` and the generic ASOPs `company-standup`,
   `company-standdown` and `company-weekly-retro` (`asops/company-rituals/`). Each node reads only the sources its
   own `extension_settings.ritual` config names and files decisions (with summary and options) and follow-ups as work

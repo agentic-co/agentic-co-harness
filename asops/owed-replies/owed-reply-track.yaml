@@ -1,0 +1,79 @@
+# Keep one work item per reply the person owes. Source-agnostic: the sources are whatever inbox
+# triage configs `extension_settings.owed_replies.inboxes` names. Worked by the `owed-replies`
+# backend (no model); a step's role selects the action. Gates run with the node directory as cwd.
+asop_id: owed-reply-track
+title: Track the replies a person owes
+task_type: owed-reply
+purpose: >-
+  Everything someone is waiting on the person for is one work item they can see, and it closes when they answer.
+trigger: >-
+  Scheduled after the inbox triage, by `agentic-co owed run`, when there is something to file, close or draft.
+inputs:
+- name: period
+  description: when this run was filed
+outcomes:
+- FILED
+- FAILED_VISIBLE
+roles:
+  collector:
+    kind: agent
+  filer:
+    kind: agent
+  selector:
+    kind: agent
+steps:
+- step: 1
+  name: collect
+  role: collector
+  purpose: Read what each configured inbox says is waiting on the person, and what it says was answered.
+  entry_check: The node config names at least one inbox.
+  inputs: Each inbox's open-loop ledger and assigned-item snapshot, on this node.
+  definition_of_done: >-
+    owed/track/loops.json lists one entry per conversation or ticket still waiting, and names every
+    source that could not be read.
+  validation: A source that could not be read is listed in errors, never shown as empty.
+  write_back: owed/track/loops.json
+  common_mistakes:
+  - Treating an unread source as having nothing waiting, which would close items nobody answered.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co owed check loops --dir owed
+    timeout_s: 60
+- step: 2
+  name: file
+  role: filer
+  purpose: File one work item per conversation, refresh the ones with new messages, close the answered ones.
+  entry_check: The collect gate passed.
+  inputs: owed/track/loops.json
+  definition_of_done: >-
+    Every waiting conversation has exactly one open work item for the person; items whose source
+    reports a reply, or a ticket no longer assigned, are closed; a re-run files nothing twice.
+  validation: owed/track/filed.json lists what was filed, updated and closed.
+  write_back: This node's work queue and hub, and owed/track/filed.json.
+  common_mistakes:
+  - Closing an item because the source stopped tracking it. Only a reply or a moved-on ticket closes.
+  - Sending anything to anyone. The only output is work items.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co owed check filed --dir owed
+    timeout_s: 120
+- step: 3
+  name: select
+  role: selector
+  purpose: Start a draft only for the items worth the spend, urgent or waiting longer than the configured age.
+  entry_check: The file gate passed.
+  inputs: The open items and the node's drafting settings.
+  definition_of_done: >-
+    Each selected item has one draft run; nothing is selected when drafting is off.
+  validation: owed/track/selected.json names each item and its run.
+  write_back: owed/track/selected.json
+  common_mistakes:
+  - Drafting everything. A draft nobody needed is spend and noise.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co owed check selected --dir owed
+    timeout_s: 60
+proposals: []
