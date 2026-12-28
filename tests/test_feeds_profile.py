@@ -78,18 +78,6 @@ def test_allowed_denied_overlap_rejected():
         FeedProfile.from_dict(base(denied_tools=[P + "read_channel"]))
 
 
-@pytest.mark.parametrize("kind", ["ado"])
-def test_placeholder_templates_refuse_until_filled_then_validate(kind):
-    path = TEMPLATES_DIR / f"{kind}.yaml"
-    assert "UNVERIFIED" in path.read_text()
-    with pytest.raises(ProfileError):
-        load_profile(path)
-    raw = yaml.safe_load(path.read_text())
-    raw["allowed_tools"] = [f"mcp__srv__get_{kind}_items"]
-    raw["denied_tools"] = [f"mcp__srv__create_{kind}_item"]
-    assert FeedProfile.from_dict(raw).kind == kind
-
-
 def test_data_class_default_and_validation():
     assert FeedProfile.from_dict(base()).data_class == "CONFIDENTIAL"
     with pytest.raises(ProfileError):

@@ -8,6 +8,10 @@ versioning.
 
 ### Added
 
+- Azure DevOps inbox source (`source: ado`, `ext/ado_inbox.py`): pull requests you review, comment
+  threads on pull requests you opened, and work items assigned to you, read through the feeds
+  runner. `templates/ado.yaml` is filled from the public source of microsoft/azure-devops-mcp
+  (UNVERIFIED live).
 - GitHub inbox: a comment, review comment or review body by anyone else on a PR you opened is now
   addressed to you, with the reason `review_comment`, so automatic reviewers surface without
   mentioning you. `adapter_options.own_pr_comments: false` turns it off; `ignore_authors` skips

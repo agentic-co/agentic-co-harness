@@ -642,3 +642,28 @@ def test_handler_reports_a_profile_without_the_adapters_tools(tmp_path):
     res = e.run()
     assert res.status == "failed" and res.code == "profile" and e.calls == []
     assert "FEED FAILED" in e.brief_text()
+
+
+def test_handler_ado_review_comment_loop_closes_on_own_reply(tmp_path):
+    me, base_url = "octo-me@example.com", "https://dev.azure.com/example-org"
+    e = Env(tmp_path, source="ado", filters=[{"id": "mine", "query": "created"}], allowlist=["ignored"],
+            user_id=me, workspace_base_url=base_url)
+    base = NOW.timestamp()
+    iso = lambda off: datetime.fromtimestamp(base + off, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    pr = {"kind": "pr", "project": "Example", "repo": "app", "pr_id": 7, "title": SECRET,
+          "created_by": me, "created": iso(-600), "reviewers": []}
+    bot = {"kind": "comment", "project": "Example", "repo": "app", "pr_id": 7, "thread_id": 3,
+           "comment_id": 1, "author": "bot@example.com", "author_name": "Review Bot",
+           "comment_type": 1, "ts": iso(-300), "text": SECRET}
+    e.feed = _gh_rows(pr, bot)
+    first = e.run()
+    assert first.status == "ok", first
+    assert first.counts["needs_reply"] == 1 and first.counts["open_loops"] == 1
+    link = f"{base_url}/Example/_git/app/pullrequest/7?discussionId=3"
+    brief = e.brief_text()
+    assert link in brief and "Review comment on your PR" in brief and SECRET not in brief
+    assert e.wm().get("ado", "mine")
+
+    e.feed = _gh_rows(pr, {**bot, "comment_id": 2, "author": me, "ts": iso(1800)})
+    second = e.run(now=datetime.fromtimestamp(base + 3600, tz=timezone.utc))
+    assert second.counts["loops_closed"] == 1 and second.counts["open_loops"] == 0

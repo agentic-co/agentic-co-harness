@@ -52,8 +52,8 @@ DEFAULT_SILENT_PERIODS = 3
 DEFAULT_LOOKBACK_HOURS = 24.0
 DEFAULT_LABEL_BATCH = 15
 DEFAULT_LOOP_MAX_AGE_DAYS = 14.0
-SOURCES = ("slack", "jira", "outlook", "teams", "github")
-FILTER_SOURCES = ("jira", "github")  # containers are configured queries, not ids
+SOURCES = ("slack", "jira", "outlook", "teams", "github", "ado")
+FILTER_SOURCES = ("jira", "github", "ado")  # containers are configured queries, not ids
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -94,7 +94,7 @@ class InboxConfig:
     feed_profile: str
     output_dir: str
     source: str = "slack"  # which registered inbox adapter reads the feed (see SOURCES)
-    jql_filters: tuple[tuple[str, str], ...] = ()  # jira/github: (filter id, query); ids become the allowlist
+    jql_filters: tuple[tuple[str, str], ...] = ()  # jira/github/ado: (filter id, query); ids become the allowlist
     user_name: str = ""  # display name, for sources that can only match mentions by name (teams)
     adapter_options: Mapping[str, Any] = field(default_factory=dict)  # passed to the adapter as-is
     state_dir: str = ""
@@ -394,7 +394,7 @@ def build_inbox_adapter(
     if config.user_name:
         kw["user_name"] = config.user_name
     kw.update(config.adapter_options)
-    if config.source == "github":
+    if config.source in ("github", "ado"):
         kw["filters"] = [{"id": i, "query": q} for i, q in config.jql_filters]
         # The profile's allowlist, never node config, says which tools exist.
         kw["allowed_tools"] = allowed_tools

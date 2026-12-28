@@ -37,8 +37,8 @@ from .brief import BriefEntry, _clean, format_age, is_missed, parse_ts
 from .ledger import OpenLoop
 
 SOURCE_TITLES = {"slack": "Slack", "teams": "Teams", "outlook": "Outlook", "jira": "Jira",
-                 "github": "GitHub"}
-SOURCE_ORDER = ("slack", "teams", "outlook", "jira", "github")
+                 "github": "GitHub", "ado": "Azure DevOps"}
+SOURCE_ORDER = ("slack", "teams", "outlook", "jira", "github", "ado")
 CHAT_SOURCES = ("slack", "teams")
 _ENTRY_FIELDS = {f.name for f in fields(BriefEntry)}
 

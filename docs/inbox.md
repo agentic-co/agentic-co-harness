@@ -204,7 +204,7 @@ characters), status, status category, priority, due date, sprint and a blocked f
 or an open "is blocked by" link). The snapshot lives in `state_dir/assigned.json`; a failed
 snapshot keeps the previous one and is counted as `assigned_failed`.
 
-## Outlook, Teams and GitHub sources (UNVERIFIED live)
+## Outlook, Teams, GitHub and Azure DevOps sources (UNVERIFIED live)
 
 Built against the published tool lists; each template is headed UNVERIFIED until the tool names
 are confirmed on a node with `claude mcp list` and one probe run. Same run, same briefs, same
@@ -261,3 +261,46 @@ ledger as Slack and Jira.
   `mcp__[A-Za-z0-9_]+__` is accepted, and the run fails if the allowlist lacks a tool the
   prompt would name.
 - A later comment, review comment or review of yours on the same issue or PR closes the loop.
+
+### `source: ado` (Azure DevOps MCP server)
+
+For teams whose code lives in Azure DevOps. Server: microsoft/azure-devops-mcp, registered as
+`ado`; profile `templates/ado.yaml`.
+
+```yaml
+source: ado
+user_id: name@example.com                     # your sign-in name (uniqueName)
+workspace_base_url: https://dev.azure.com/example-org   # required: links are built from it
+filters:
+  - {id: reviews, query: reviewer}            # open PRs you review (or reviewer:<project>)
+  - {id: my-prs,  query: created}             # open PRs you opened (or created:<project>)
+  - {id: work,    query: "assigned:Example"}  # work items assigned to you; project required
+feed_profile: /abs/path/ado-profile.yaml      # workdir ABSOLUTE
+output_dir: /abs/path/inbox-ado
+# adapter_options:
+#   own_pr_comments: true                     # as for GitHub
+#   ignore_authors: ["Noisy Service"]         # unique name or display name; default none
+#   user_guid: 00000000-0000-0000-0000-000000000000   # to match @<GUID> mentions on PRs you do not review
+#   page_size: 10                             # open PRs per run of the list
+#   max_pages: 5
+```
+
+- Addressed to you: a PR waiting for your vote (and the comments on it), anyone else's comment on
+  a PR you opened (reason `review_comment`, as for GitHub), a mention of you, or a change by
+  someone else to a work item assigned to you.
+- Mentions are `@<your GUID>` in the comment. The GUID is taken from the reviewer list of PRs you
+  review, or from `user_guid`.
+- Tool names follow the profile, exactly as for GitHub (default prefix `mcp__ado__`). If the
+  server is registered under another name, rewrite both tool lists with its prefix. A server name
+  containing `-` is refused; register it as `ado`.
+- A loop closes on a later comment of yours on the same PR, your vote on someone else's PR, or
+  your own change to the work item. Otherwise it expires as for GitHub.
+
+Limits:
+
+- The pull request lists have no "last updated" date. A review request is dated by the PR's
+  creation or a newer system comment (reviewer added, push, vote). One added without either, or
+  older than the first-run lookback, is not surfaced.
+- A fetch fails, instead of skipping PRs, if there are more than `max_pages x page_size` open ones.
+- Build and policy failures on your PRs are not read.
+- Work items: at most 200 per project; only title, state and who changed it, not comments.

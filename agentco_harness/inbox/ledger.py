@@ -20,7 +20,7 @@ from agentco_harness.inbox.model import InboxItem
 
 
 # Sources whose loop is an issue/PR: a later own comment on the same issue closes it.
-ISSUE_SOURCES = ("jira", "github")
+ISSUE_SOURCES = ("jira", "github", "ado")
 # Sources whose loop is a conversation that spans containers (an email thread lives in
 # Inbox and Sent Items): a later own item with the same thread id closes it.
 CONVERSATION_SOURCES = ("outlook",)
@@ -146,7 +146,7 @@ class OpenLoopLedger:
 
         * a reply in the loop's thread (same container, same thread anchor);
         * any later message in the same DM or group DM (people reply inline there);
-        * for an issue tracker (jira, github), a later own item on the same issue
+        * for an issue tracker (jira, github, ado), a later own item on the same issue
           (same permalink path, query string and fragment ignored);
         * for email (outlook), a later own item in the same conversation, in any folder.
         A later message in a channel outside the thread does not close a loop.

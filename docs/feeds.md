@@ -10,8 +10,8 @@ Azure DevOps (messages, email, tasks) all use the same mechanism; only the
 profile's tool lists differ.
 
 Code: `agentco_harness/feeds/` (`profile.py`, `preflight.py`, `runner.py`,
-`templates/*.yaml`). The Slack and Jira templates ship verified; the others are
-placeholders that refuse to load until filled.
+`templates/*.yaml`). The Slack and Jira templates ship verified; the others (GitHub,
+Azure DevOps, Outlook, Teams) are headed UNVERIFIED until probed on a node.
 
 ## Adding a connection
 
