@@ -4,7 +4,8 @@
 
 A feed profile is a directory bound by direnv (`.envrc`) to one Claude config
 (`CLAUDE_CONFIG_DIR`, possibly a Bedrock setup), plus a per-connection list of
-read-only tools. The harness runs `direnv exec <workdir> claude -p ...`, so the
+read-only tools. The harness runs `direnv exec <workdir> claude -p ...` (plain `claude -p` when no
+`.envrc` exists in the workdir or above it: a machine with a single Claude login needs no direnv), so the
 child inherits that directory's account and MCP servers. Slack, Jira, Teams and
 Azure DevOps (messages, email, tasks) all use the same mechanism; only the
 profile's tool lists differ.

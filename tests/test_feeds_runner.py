@@ -33,7 +33,12 @@ def stub(list_out=CONNECTED, run_out=None, calls=None):
     return run
 
 
-def test_command_shape(profile):
+def test_command_shape(profile, tmp_path):
+    import dataclasses
+    bound = tmp_path / "bound"
+    bound.mkdir()
+    (bound / ".envrc").write_text("")
+    profile = dataclasses.replace(profile, workdir=str(bound))
     cmd = build_command(profile)
     assert cmd[:4] == ["direnv", "exec", profile.workdir, "claude"]
     assert cmd[cmd.index("--allowedTools") + 1] == ",".join(profile.allowed_tools)
@@ -139,3 +144,15 @@ def test_structured_output_and_fenced_json_accepted(profile):
     fenced = "```json\n" + json.dumps(GOOD) + "\n```"
     r = run_feed(profile, "p", run_cmd=stub(run_out=json.dumps({"result": fenced})))
     assert isinstance(r, FeedResult) and r.data == GOOD
+
+
+def test_no_envrc_means_no_direnv(profile, tmp_path):
+    """A workdir with no .envrc above it has no account to load: run claude directly."""
+    import dataclasses
+    from agentco_harness.feeds.profile import account_launcher
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert account_launcher(str(plain)) == []
+    assert build_command(dataclasses.replace(profile, workdir=str(plain)))[0] == "claude"
+    (tmp_path / ".envrc").write_text("")          # a parent's .envrc binds it too
+    assert account_launcher(str(plain)) == ["direnv", "exec", str(plain)]

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .preflight import PreflightFailure, default_run, preflight
-from .profile import FeedProfile, schema_json
+from .profile import FeedProfile, account_launcher, schema_json
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class FeedFailure:
 def build_command(profile: FeedProfile) -> list[str]:
     """argv for the run. The prompt is NOT in it; it goes on stdin."""
     return [
-        "direnv", "exec", profile.workdir,
+        *account_launcher(profile.workdir),
         "claude", "-p",
         "--allowedTools", ",".join(profile.allowed_tools),
         "--disallowedTools", ",".join(profile.denied_tools),
