@@ -500,12 +500,14 @@ def run_inbox_triage(
         _kw = {"run_cmd": run_cmd} if run_cmd is not None else {}
         _pa = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)
         _pl = dataclasses.replace(profile, output_schema=LABELLER_SCHEMA)
-        feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, **_kw)  # noqa: E731
-        label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, **_kw)  # noqa: E731
+        what = f"{config.source} inbox read"
+        feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, what=what, **_kw)  # noqa: E731
+        label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, what="labelling", **_kw)  # noqa: E731
         assigned_schema = getattr(_adapter_module(config.source), "ASSIGNED_SCHEMA", None)
         if assigned_schema is not None:
             _ps = dataclasses.replace(profile, output_schema=assigned_schema)
-            assigned_run = lambda prompt: run_feed(_ps, prompt, do_preflight=False, **_kw)  # noqa: E731
+            assigned_run = lambda prompt: run_feed(  # noqa: E731
+                _ps, prompt, do_preflight=False, what="assigned issues read", **_kw)
     if adapter is None:
         try:
             adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run,

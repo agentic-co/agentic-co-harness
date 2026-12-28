@@ -95,3 +95,9 @@ never as zero items. A run whose output is missing, not JSON, or violates
   plugins are. For a Bedrock-bound feed, use the plugin MCP.
 - **Untrusted text**: message bodies are data. The prompt goes to the child on
   stdin; no shell is involved at any point.
+
+## Progress lines
+
+Every run prints two lines to stderr, so a long read is not silent: `[feed] <profile name>: <what>…`
+when it starts, and the same label with `ok` or `failed: <reason>` and the duration when it ends.
+Nothing read from the source is in them.

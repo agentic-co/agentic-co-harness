@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -116,8 +118,29 @@ def _extract(envelope: dict) -> Any:
         raise
 
 
+def _progress(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
+
+
 def run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable = default_run,
-             do_preflight: bool = True, timeout: int = 600) -> FeedResult | FeedFailure | PreflightFailure:
+             do_preflight: bool = True, timeout: int = 600,
+             what: str = "") -> FeedResult | FeedFailure | PreflightFailure:
+    """One run, announced on stderr when it starts and ends (a read can take minutes). The
+    lines carry the profile name, ``what``, the duration and a fixed outcome, nothing read."""
+    label = f"[feed] {profile.name}: {what or profile.kind + ' read'}"
+    _progress(f"{label}\u2026")
+    start, outcome = time.monotonic(), "failed: interrupted"
+    try:
+        res = _run_feed(profile, prompt, run_cmd, do_preflight, timeout)
+        outcome = "ok" if res.ok else "failed: " + (
+            "preflight" if isinstance(res, PreflightFailure) else res.reason)
+        return res
+    finally:
+        _progress(f"{label} {outcome} in {time.monotonic() - start:.0f}s")
+
+
+def _run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable, do_preflight: bool,
+              timeout: int) -> FeedResult | FeedFailure | PreflightFailure:
     if do_preflight:
         pf = preflight(profile, run_cmd)
         if isinstance(pf, PreflightFailure):

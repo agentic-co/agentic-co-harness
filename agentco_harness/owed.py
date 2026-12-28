@@ -551,7 +551,7 @@ def open_feed(inbox: InboxConfig):
             raise ContextUnavailable("the feed preflight failed (check the inbox brief)")
         if schema is not None:
             profile = dataclasses.replace(profile, output_schema=schema)
-        return lambda prompt: run_feed(profile, prompt, do_preflight=False)
+        return lambda prompt: run_feed(profile, prompt, do_preflight=False, what="thread context read")
 
     return opener
 

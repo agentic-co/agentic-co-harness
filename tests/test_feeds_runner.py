@@ -156,3 +156,17 @@ def test_no_envrc_means_no_direnv(profile, tmp_path):
     assert build_command(dataclasses.replace(profile, workdir=str(plain)))[0] == "claude"
     (tmp_path / ".envrc").write_text("")          # a parent's .envrc binds it too
     assert account_launcher(str(plain)) == ["direnv", "exec", str(plain)]
+
+
+def test_a_run_announces_its_start_and_end_without_content(profile, capsys):
+    run_feed(profile, "SECRET-PROMPT", what="inbox read",
+             run_cmd=stub(run_out=json.dumps({"is_error": True, "result": "SECRET-DETAIL"})))
+    err = capsys.readouterr().err.splitlines()
+    assert err[0] == f"[feed] {profile.name}: inbox read\u2026"
+    assert err[1].startswith(f"[feed] {profile.name}: inbox read failed: claude reported an error in ")
+    assert len(err) == 2 and "SECRET" not in "".join(err)
+
+
+def test_a_good_run_ends_ok(profile, capsys):
+    assert run_feed(profile, "p", run_cmd=stub(run_out=json.dumps({"structured_output": GOOD}))).ok
+    assert " ok in " in capsys.readouterr().err.splitlines()[-1]
