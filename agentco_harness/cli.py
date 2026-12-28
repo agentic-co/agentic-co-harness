@@ -3760,7 +3760,8 @@ def work_list(ctx, show_all, as_json):
         rows.append({"id": t.id, "title": t.title, "kind": kind_of(t), "status": t.status.value,
                      "assignee": human_name(t), "hubItem": info.get("item_id"),
                      "synced": bool(info.get("item_id")), "error": info.get("error"),
-                     "snoozedUntil": (t.metadata or {}).get("snoozed_until")})
+                     "snoozedUntil": (t.metadata or {}).get("snoozed_until"),
+                     "draft": ((t.metadata or {}).get("owed_reply") or {}).get("status")})
     if as_json:
         click.echo(json.dumps(rows, indent=2))
         return
@@ -3769,7 +3770,8 @@ def work_list(ctx, show_all, as_json):
     for r in rows:
         hub = f"hub {r['hubItem']}" if r["hubItem"] else "local only"
         err = f"  ! {r['error']}" if r["error"] else ""
-        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){err}")
+        draft = f"  [draft: {r['draft']}]" if r["draft"] else ""
+        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){draft}{err}")
 
 
 @work.command("done")
@@ -3915,6 +3917,10 @@ main.add_command(partition_group)
 from .ritual import ritual_group  # noqa: E402
 
 main.add_command(ritual_group)
+
+from .owed import owed_group  # noqa: E402
+
+main.add_command(owed_group)
 
 from .connections import build_connect_group  # noqa: E402
 

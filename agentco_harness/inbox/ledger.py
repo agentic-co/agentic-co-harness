@@ -99,6 +99,10 @@ class OpenLoopLedger:
             raise
 
     # -- API --------------------------------------------------------------
+    def entries(self) -> dict[str, dict[str, Any]]:
+        """Every loop still recorded, by key, with its status (open, closed, dismissed, expired)."""
+        return self._load()
+
     def add(self, entry: BriefEntry, thread_ts: str = "") -> bool:
         """Open a loop for a needs_reply entry. Idempotent; keeps first_seen."""
         if entry.label != "needs_reply":
