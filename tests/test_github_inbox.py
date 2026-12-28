@@ -142,7 +142,7 @@ def test_bad_filters_rejected(bad):
         GithubInboxAdapter(user_id=ME, filters=[bad], feed_run=Stub())
 
 
-@pytest.mark.parametrize("bad", ["a b", "", "x" * 40, "u_s", "a/b", "me\n"])
+@pytest.mark.parametrize("bad", ["a b", "", "x" * 61, "_s", "a/b", "me\n"])
 def test_bad_user_id_rejected(bad):
     with pytest.raises(ValueError):
         GithubInboxAdapter(user_id=bad, filters=FILTERS, feed_run=Stub())
@@ -628,3 +628,11 @@ def test_schema_passes_real_validator_and_runs_in_workdir():
 
 def test_profile_path_binds_the_adapter_schema():
     assert GithubInboxAdapter(user_id=ME, filters=FILTERS, profile=_profile()).identity() == ME
+
+
+def test_login_accepts_enterprise_managed_user_suffix():
+    from agentco_harness.ext import github_inbox as g
+    assert g._check_login("c-octocat_acme") == "c-octocat_acme"
+    for bad in ("", "_lead", "a b", "a/b", "x" * 61):
+        with pytest.raises(ValueError):
+            g._check_login(bad)

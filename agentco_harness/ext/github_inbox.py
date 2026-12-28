@@ -97,7 +97,8 @@ MAX_QUERY_LEN = 500
 MAX_COMMENT_ROWS = 200  # per fetch, after parsing
 MAX_COMMENTS_PER_ISSUE = 30  # asked of the run, per issue per page
 
-_LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}\Z")
+# Enterprise Managed User logins end in `_<shortcode>`, so `_` is allowed here.
+_LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,59}\Z")
 _ACTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\[\]-]{0,59}\Z")  # logins incl. "app[bot]"
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 _COMMENT_ID_RE = re.compile(r"^\d{1,18}\Z")
