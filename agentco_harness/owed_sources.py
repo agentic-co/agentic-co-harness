@@ -244,6 +244,12 @@ CODE_CONTEXT_SCHEMA: dict = {
         "comments": {"type": "array", "items": {
             "type": "object", "required": ["author", "text"],
             "properties": {"author": {"type": "string"}, "ts": _STR, "text": {"type": "string"}}}},
+        "merged": {"type": ["boolean", "null"]}, "merged_by": _STR, "merged_at": _STR,
+        "last_commit_at": _STR, "last_commit_by": _STR,
+        "review_threads": {"type": "array", "items": {
+            "type": "object", "properties": {"resolved": {"type": "boolean"}}}},
+        "reviews": {"type": "array", "items": {
+            "type": "object", "properties": {"author": _STR, "state": _STR, "ts": _STR}}},
     },
 }
 
@@ -265,7 +271,26 @@ def _code_context(data: dict, me: str) -> ThreadContext:
     return ThreadContext(
         requester=requester, title=str(data.get("title") or "")[:200],
         messages=messages[:1] + messages[1:][-(MAX_MESSAGES - 1):],
-        fields={"state": str(data.get("state") or "")[:40]}, truncated=cut)
+        fields=_code_fields(data, me), truncated=cut)
+
+
+def _code_fields(data: dict, me: str) -> dict:
+    """State, merge, last commit, thread resolution and reviews; only what the run returned."""
+    out: dict = {"state": str(data.get("state") or "")[:40]}
+    if data.get("merged") is True:
+        out["merged"] = True
+    for key in ("merged_by", "merged_at", "last_commit_at", "last_commit_by"):
+        if data.get(key):
+            out[key] = str(data[key])[:80]
+    threads = [t["resolved"] for t in data.get("review_threads") or [] if isinstance(t.get("resolved"), bool)]
+    if threads:
+        out["review_threads"] = threads[:200]
+    reviews = [{"author": str(r.get("author") or "")[:80], "state": str(r.get("state") or "")[:30],
+                "ts": str(r.get("ts") or "")[:40], "mine": str(r.get("author") or "").lower() == me.lower()}
+               for r in data.get("reviews") or []]
+    if reviews:
+        out["reviews"] = reviews[-MAX_MESSAGES:]
+    return out
 
 
 _CODE_PREAMBLE = (
@@ -288,14 +313,18 @@ class GithubSource(OwedSource):
         (owner, repo), kind, number = m.group(1).split("/"), m.group(2), m.group(3)
         leaf = "pull_request_read" if kind == "pull" else "issue_read"
         tool = _tools(settings, (leaf,), "mcp__github__")[leaf]
-        methods = "get, get_comments, get_review_comments and get_reviews" if kind == "pull" \
+        methods = "get, get_comments, get_review_comments, get_reviews and get_commits" if kind == "pull" \
             else "get and get_comments"
+        extras = (" For the pull request also return merged, merged_by and merged_at; last_commit_at and "
+                  "last_commit_by (the newest commit); review_threads as one {\"resolved\": is_resolved} per "
+                  "thread; reviews as one {author, state, ts} per review, those with no body included.") \
+            if kind == "pull" else ""
         data = _result(open_feed(CODE_CONTEXT_SCHEMA)(
             _CODE_PREAMBLE.format(host="GitHub", tools=tool)
             + f"\n\nTask: read {'pull request' if kind == 'pull' else 'issue'} {owner}/{repo}#{number} "
               f"(owner={owner}, repo={repo}, number={number}) with {tool}, methods {methods}. Return title, "
               "state, requester (the author's login), description (the body) and every comment, review "
-              "comment and non-empty review as `comments` (author login, ts, text)."), "pull request")
+              "comment and non-empty review as `comments` (author login, ts, text)." + extras), "pull request")
         return _code_context(data, settings.user_id)
 
 
@@ -320,7 +349,8 @@ class AdoSource(OwedSource):
             task = (f"call {tool} with action=\"list\", project=\"{names[0]}\", repositoryId=\"{names[1]}\", "
                     f"pullRequestId={pr.group(3)}, fullResponse=true, top=100. Return title \"\" and every "
                     "non-system comment as `comments` (author = author.uniqueName, ts = publishedDate, "
-                    "text = content).")
+                    "text = content). Return review_threads as one {\"resolved\": true unless its status is "
+                    "active or pending} per thread that has a status.")
         else:
             task = (f"call {tool} with action=\"get_batch\", project=\"{names[0]}\", ids=[{work.group(2)}], "
                     "fields=[\"System.Title\",\"System.State\",\"System.Description\",\"System.CreatedBy\"]. "

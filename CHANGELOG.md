@@ -8,6 +8,10 @@ versioning.
 
 ### Added
 
+- Close-out of owed items: however an item closes, the next `owed run` reads its source once and
+  records what happened, your note, and whether the source was still open. A new step of
+  `owed-reply-track` (revise and activate it to turn it on), `close_out.*` settings and
+  `owed list --all`. `sop revise` accepts a whole procedure file that names its own `asop_id`.
 - One owed item per pull request: a later run updates it, with the open review comments and the
   count of open and resolved threads. Fixes: a pull request matching two inbox filters appeared
   twice, and two comments in the same second were collapsed into one.

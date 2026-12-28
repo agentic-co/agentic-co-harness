@@ -74,6 +74,9 @@ EXPECTED_SITES = {
     ("rca.py", "writes `description`, a non-metadata field no verb touches"),
     ("owed.py", "rewrites a person's item `description` with the draft, same gap as rca.py; "
                 "never touches status"),
+    ("owed_close_out.py", "adds the close-out summary to the `result` of a bead the owed step "
+                          "itself closed (already DONE, never touches status), so the hub's resolve "
+                          "carries it"),
     # --- compound atomic write -----------------------------------------------
     ("humans.py", "decline: conditional PENDING-or-SKIPPED + clearing assigned_to + the "
                   "allow_human_reassign bypass, all atomic. Splitting it reopens "
@@ -90,6 +93,7 @@ EXPECTED_COUNTS = {
     "humans.py": 1,
     "rca.py": 1,
     "owed.py": 1,
+    "owed_close_out.py": 1,
 }
 
 

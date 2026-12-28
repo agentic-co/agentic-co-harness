@@ -91,6 +91,12 @@ class DayLog:
         _atomic_write(self.path, json.dumps(data, indent=1, sort_keys=True))
         return data
 
+    def close_out(self, item_id: str, record: dict[str, Any]) -> None:
+        """Remember an item closed today and what happened at its source."""
+        data = self.load()
+        data.setdefault("closed_out", {})[item_id] = record
+        _atomic_write(self.path, json.dumps(data, indent=1, sort_keys=True))
+
     @staticmethod
     def entries(data: dict[str, Any]) -> list[BriefEntry]:
         out = []
@@ -222,6 +228,15 @@ def render_section(
             out.append(f"### {name} ({len(rows)})\n")
             out.extend(_line(e.who, kind(e.container_kind), e.ts, e.summary, e.permalink, now) for e in rows)
             out.append("\n")
+
+    closed = list((day.get("closed_out") or {}).values())
+    if closed:
+        out.append(f"### Closed today ({len(closed)})\n")
+        for c in closed:
+            flag = f" **{c['flag']}**" if c.get("flag") else ""
+            link = f" {c['link']}" if c.get("link") else ""
+            out.append(f"- {_clean(c.get('title', ''), 120)}: {_clean(c.get('summary', ''))}{flag}{link}\n")
+        out.append("\n")
 
     listed("Missed today", [e for e in entries if is_missed(e)])
     listed("Knowledge today", [e for e in entries if e.label == "knowledge" and not is_missed(e)])
