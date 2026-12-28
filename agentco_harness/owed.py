@@ -48,6 +48,9 @@ from .owed_sources import ContextUnavailable, ItemRef, ThreadContext, get_owed_s
 BACKEND = "owed-replies"
 TRACK_ASOP = "owed-reply-track"
 DRAFT_ASOP = "owed-reply-draft"
+CLOSE_ROLE = "recorder"                 # the track step `owed_close_out` does
+#: What the track step writes when it closes an item itself.
+REPLIED, MOVED_ON = "you replied", "no longer assigned to you, or done"
 META = "owed_reply"
 ASKS = ("decision", "fact", "status", "commitment")
 _LIVE = (TaskStatus.PENDING, TaskStatus.BLOCKED, TaskStatus.IN_PROGRESS)
@@ -77,10 +80,18 @@ class Drafting:
 
 
 @dataclass(frozen=True)
+class CloseOut:
+    enabled: bool = True
+    max_per_run: int = 5
+    max_age_days: float = 7.0           # items closed longer ago are left alone
+
+
+@dataclass(frozen=True)
 class Settings:
     inboxes: tuple[str, ...] = ()
     human: str = ""
     drafting: Drafting = field(default_factory=Drafting)
+    close_out: CloseOut = field(default_factory=CloseOut)
 
     @property
     def configured(self) -> bool:
@@ -92,11 +103,15 @@ def settings(config) -> Settings:
     if not isinstance(raw, dict):
         raise OwedError("extension_settings.owed_replies must be a mapping")
     d = raw.get("drafting") or {}
+    c = raw.get("close_out") or {}
+    if not isinstance(c, dict):
+        raise OwedError("owed_replies.close_out is a mapping")
     inboxes = raw.get("inboxes") or []
     if not isinstance(d, dict) or not isinstance(inboxes, list):
         raise OwedError("owed_replies.drafting is a mapping and owed_replies.inboxes a list")
     unknown = sorted(set(d) - set(Drafting.__dataclass_fields__)) + \
-        sorted(set(raw) - {"inboxes", "human", "drafting"})
+        sorted(set(c) - set(CloseOut.__dataclass_fields__)) + \
+        sorted(set(raw) - {"inboxes", "human", "drafting", "close_out"})
     if unknown:
         raise OwedError(f"unknown owed_replies key(s): {', '.join(unknown)}")
     try:
@@ -106,9 +121,11 @@ def settings(config) -> Settings:
             tier=str(d.get("tier", "worker")), timeout_s=int(d.get("timeout_s", 600)),
             voice=str(d.get("voice") or ""), knowledge=tuple(str(k) for k in d.get("knowledge") or ()),
             history_days=float(d.get("history_days", 3)))
+        close = CloseOut(enabled=c.get("enabled", True) is True, max_per_run=int(c.get("max_per_run", 5)),
+                         max_age_days=float(c.get("max_age_days", 7)))
     except (TypeError, ValueError) as e:
-        raise OwedError(f"owed_replies.drafting: {e}") from e
-    return Settings(tuple(str(p) for p in inboxes), str(raw.get("human") or ""), drafting)
+        raise OwedError(f"owed_replies.drafting or close_out: {e}") from e
+    return Settings(tuple(str(p) for p in inboxes), str(raw.get("human") or ""), drafting, close)
 
 
 def node_dir(config) -> Path:
@@ -250,6 +267,10 @@ def _render(meta: dict) -> str:
                    f"Retry: agentic-co owed draft <this item's id>")
     elif status == "stale":
         out.append("New messages arrived after the last draft, which was removed.")
+    if meta.get("close_out"):
+        from . import owed_close_out
+
+        out.append(owed_close_out.render(meta["close_out"]))
     body = meta.get("base_body", "")
     return body + (_DIVIDER + "\n\n".join(out) if out else "")
 
@@ -321,6 +342,18 @@ def _waiting_lines(loops: list[dict]) -> list[str]:
     return lines
 
 
+def _asked(c: dict) -> dict:
+    """What a close-out compares against: the latest ask, and a ticket's status at the time."""
+    out: dict = {}
+    if c["loops"]:
+        latest = max(c["loops"], key=_when)
+        out = {"asked": latest["summary"], "asked_ts": latest.get("item_ts", "")}
+    if c["assigned"]:
+        out.setdefault("asked", c["assigned"]["title"])
+        out["source_status"] = c["assigned"]["status"]
+    return out
+
+
 def _describe(c: dict) -> tuple[str, str, str]:
     """(title, body, first_seen) for a new item."""
     if any(x.get("code") for x in c["loops"]):
@@ -386,9 +419,9 @@ def plan_filing(config, state: dict) -> dict:
         if ticket:
             snap = state["assigned"].get(m.get("inbox"))
             if snap and snap["complete"] and ticket not in snap["keys"]:
-                plan["close"].append({"bead": task.id, "why": "no longer assigned to you, or done"})
+                plan["close"].append({"bead": task.id, "why": MOVED_ON})
         elif "closed" in statuses:
-            plan["close"].append({"bead": task.id, "why": "you replied"})
+            plan["close"].append({"bead": task.id, "why": REPLIED})
         elif statuses and all(s in ("expired", "dismissed") for s in statuses) and not m.get("source_note"):
             plan["update"].append({"bead": task.id, "conversation": key, "new_loops": [], "dropped": True})
     return plan
@@ -397,6 +430,7 @@ def plan_filing(config, state: dict) -> dict:
 def apply(config, state: dict) -> dict:
     """File new conversations, refresh changed ones, close answered ones. Idempotent."""
     from .ritual import sync_hub
+    from . import owed_close_out
 
     beads = open_lifecycle(config.tasks_path)
     plan = plan_filing(config, state)
@@ -408,7 +442,7 @@ def apply(config, state: dict) -> dict:
         title, body, first = _describe(c)
         meta = {"conversation": c["conversation"], "source": c["source"], "inbox": c["inbox"], "ref": c["ref"],
                 "loop_keys": entry["loops"], "assigned_key": (c["assigned"] or {}).get("key"),
-                "first_seen": first, "urgent": _is_urgent(c), "base_body": body, "status": None}
+                "first_seen": first, "urgent": _is_urgent(c), "base_body": body, "status": None, **_asked(c)}
         task = beads.create(title=title, description=body, assigned_to=f"human:{name}", source="owed-reply",
                             metadata={"work_kind": "task", "data_class": "CONFIDENTIAL", META: meta},
                             natural_key=entry["natural_key"])
@@ -425,6 +459,8 @@ def apply(config, state: dict) -> dict:
             m["assigned_key"] = m.get("assigned_key") or (c["assigned"] or {}).get("key")
             m["urgent"] = bool(m.get("urgent")) or _is_urgent(c)
             m["ref"] = c["ref"]
+            if c["loops"]:
+                m.update({k: v for k, v in _asked(c).items() if k != "source_status"})
             if entry["new_loops"]:
                 m.pop("source_note", None)
             m["base_body"] = _describe(c)[1]
@@ -439,7 +475,8 @@ def apply(config, state: dict) -> dict:
         cancel_runs(beads, task.id, "the reply is no longer owed")
         beads.report_result(task.id, task.lease_attempt, TaskStatus.DONE, result=entry["why"])
         closed.append(task.id)
-    error = sync_hub(config) if (filed or closed) else None
+    # With a close-out step next, it syncs: a resolve then carries what happened.
+    error = sync_hub(config) if (filed or closed) and not owed_close_out.active(config) else None
     return {"filed": filed, "updated": updated, "closed": closed, "sync_error": error,
             "source_errors": state["errors"]}
 
@@ -763,16 +800,23 @@ def _step_attach(config, bead, run_dir, item) -> str:
     return status
 
 
+def _step_close_out(config, bead, run_dir, item) -> str:
+    from . import owed_close_out
+
+    return owed_close_out.step(config, bead, run_dir, item)
+
+
 #: (ASOP, step role) -> (what does it, what its gate checks)
 STEPS = {
     (TRACK_ASOP, "collector"): (_step_collect, "loops"),
     (TRACK_ASOP, "filer"): (_step_file, "filed"),
+    (TRACK_ASOP, CLOSE_ROLE): (_step_close_out, "closed_out"),
     (TRACK_ASOP, "selector"): (_step_select, "selected"),
     (DRAFT_ASOP, "collector"): (_step_context, "context"),
     (DRAFT_ASOP, "drafter"): (_step_draft, "draft"),
     (DRAFT_ASOP, "publisher"): (_step_attach, "attached"),
 }
-CHECKS = ("loops", "filed", "selected", "context", "draft", "attached")
+CHECKS = ("loops", "filed", "closed_out", "selected", "context", "draft", "attached")
 
 
 def check(what: str, root: Path) -> list[str]:
@@ -787,6 +831,9 @@ def check(what: str, root: Path) -> list[str]:
             out = [] if all(isinstance(doc.get(k), list) for k in ("filed", "updated", "closed")) \
                 else ["filed.json is incomplete"]
             return out      # an unread inbox is reported by `owed run`; it must not block the others
+        if what == "closed_out":
+            return [] if all(isinstance(doc.get(k), list) for k in ("recorded", "unread", "retry", "failed")) \
+                else ["closed_out.json is incomplete"]
         if what == "selected":
             return [f"{f['item']}: {f['reason']}" for f in doc.get("failed") or []]
         if what == "context":
@@ -918,6 +965,7 @@ def owed_group():
 @click.pass_context
 def owed_run(ctx, dry_run):
     """File and close items from the inboxes, then draft the due ones. Meant for the scheduler."""
+    from . import owed_close_out
     config = _configured(ctx)
     if config is None:
         return
@@ -930,13 +978,20 @@ def owed_run(ctx, dry_run):
         for k in ("file", "update", "close"):
             for row in plan[k]:
                 click.echo(f"would {k}: {row.get('conversation') or row.get('bead')}")
+        for item_id in owed_close_out.due(config):
+            click.echo(f"would close out: {item_id}")
         click.echo(f"would draft: {len(due_for_draft(config))} of the items already filed; nothing written")
         return
     unfinished = [t for t in beads.list() if t.parent_id is None and t.title.startswith(f"{TRACK_ASOP} ")
                   and t.status not in (*_FINAL, TaskStatus.FAILED)]
+    closing = owed_close_out.active(config)
+    if not closing and (waiting := owed_close_out.due(config)):
+        click.echo(f"close-out: {len(waiting)} closed item(s) not recorded; the active {TRACK_ASOP} has no "
+                   "close-out step (docs/owed-replies.md, Upgrading)", err=True)
     try:
         # A quiet hour files no run: nothing to record and no beads to pile up.
-        if not unfinished and (any(plan.values()) or due_for_draft(config)):
+        if not unfinished and (any(plan.values()) or due_for_draft(config)
+                               or closing and owed_close_out.due(config)):
             stamp = _now().strftime("%Y-%m-%dT%H:%M:%S")
             unfinished = [file_run(config, TRACK_ASOP, {"period": stamp}, f"{TRACK_ASOP} {stamp}")]
     except OwedError as e:
@@ -975,15 +1030,24 @@ def owed_draft(ctx, ref):
 
 
 @owed_group.command("list")
+@click.option("--all", "everything", is_flag=True, help="Closed items too, with what happened at the source.")
 @click.pass_context
-def owed_list(ctx):
+def owed_list(ctx, everything):
     """Open owed replies and where each draft stands."""
+    from . import owed_close_out
     beads = open_lifecycle(_config(ctx).tasks_path)
-    rows = [t for t in items(beads) if t.status in _LIVE]
+    rows = [t for t in items(beads) if everything or t.status in _LIVE]
     if not rows:
         click.echo("nothing owed")
     for t in rows:
-        click.echo(f"{t.id}  {meta_of(t).get('status') or 'no draft':<20} {t.title}")
+        state = meta_of(t).get("status") or "no draft"
+        record = meta_of(t).get("close_out")
+        if t.status not in _LIVE:
+            state = t.status.value
+        click.echo(f"{t.id}  {state:<20} {t.title}")
+        if everything and record:
+            for line in owed_close_out.render(record).splitlines():
+                click.echo(f"    {line}")
 
 
 @owed_group.command("check")

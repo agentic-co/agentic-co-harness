@@ -14,6 +14,7 @@ yourself. Off by default.
 | context | The full thread or ticket, read through the inbox's own read-only feed profile, plus your configured notes and this node's beads naming the ticket. |
 | classify | decision, fact, status or commitment. If answering needs something only you know, there is no draft; the item says what is missing. |
 | draft | Reply in your voice, the evidence it rests on, and what is unverified. |
+| close out | When an item closes, by any path, the source is read once more and what happened is written down. See below. |
 | stop | The draft goes on the item (`tasks show <id>`, `owed list`, `work list`). The item stays open until your own reply closes it. |
 
 ## What it will never do
@@ -66,12 +67,55 @@ Then schedule `agentic-co owed run` after the inbox triage.
 ```
 agentic-co owed run [--dry-run]     # file, close, draft what is due
 agentic-co owed draft <item-id>     # draft one item now (works with drafting off)
-agentic-co owed list                # open items and where each draft stands
+agentic-co owed list [--all]        # open items and where each draft stands; --all adds closed ones
+```
+
+## Close-out
+
+Marking an item done only changes its status. The next `owed run` then reads its source once,
+read-only, through the same source and feed profile as a draft, and writes a record: what was
+asked, what happened since (your reply or review, a merge, a new commit, review threads, a ticket
+status, or no visible change), who and when, the link, and your own note if the item's result has
+one (`work done -r`, or a board's `marked done on the board: <note>`).
+
+This covers items you closed (CLI or board), items the hub resolved (once a sync has pulled
+them), items closed because the triage saw your reply, and declined ones. If you closed an item
+and the source does not look settled, the record says `closed by the user with the source still
+open`. It is not reopened and nothing pings. Settled means: you replied or reviewed since the last
+ask, the pull request or ticket is merged, closed or done, or every review thread is resolved.
+Code decides that; a model with no tools writes the one or two sentences, and no message text is
+stored.
+
+The record is on the work item (`tasks show`, `owed list --all`), on the loop's ledger entry, and
+under "Closed today" in the inbox's day log, which the next triage run renders. When this node
+resolves the hub item itself after seeing your reply, the summary goes up with the result. An item
+already resolved on the hub cannot be updated.
+
+```yaml
+extension_settings:
+  owed_replies:
+    close_out:
+      enabled: true          # the default
+      max_per_run: 5
+      max_age_days: 7        # items closed longer ago are left alone
+```
+
+A read that fails is retried on later runs, three tries in all, then recorded as `could not read
+the source`. A source with no reader (Teams, Outlook) is recorded that way at once.
+
+## Upgrading a node to the close-out step
+
+Close-out is a step of `owed-reply-track`, so a node on the earlier version does not run it:
+`owed run` says so and everything else works as before. Draft and activate the new version:
+
+```bash
+agentic-co sop revise owed-reply-track asops/owed-replies/owed-reply-track.yaml --author you
+agentic-co sop activate owed-reply-track 2     # the number `revise` printed
 ```
 
 ## The two ASOPs
 
-`asops/owed-replies/owed-reply-track.yaml` (collect, file, select) and `owed-reply-draft.yaml`
+`asops/owed-replies/owed-reply-track.yaml` (collect, file, close out, select) and `owed-reply-draft.yaml`
 (gather, classify and draft, attach). Runs are ordinary ASOP runs with deterministic gates,
 worked by the `owed-replies` executor backend: `owed run` works them at once, and the node's
 cycle picks up any step left over. A run is filed only when there is something to do.

@@ -3484,8 +3484,11 @@ def sop_create(ctx, file, author, author_kind, asop_id):
 def sop_revise(ctx, asop_id, file, from_version, author, author_kind):
     """A new draft version from an existing one plus the changes in FILE."""
     from asop.errors import Refusal
+    changes = _load_body(file)
+    if changes.get("asop_id") == asop_id:
+        changes.pop("asop_id")          # a whole procedure file names itself
     try:
-        rec = _store(ctx).revise(asop_id, _load_body(file), from_version=from_version,
+        rec = _store(ctx).revise(asop_id, changes, from_version=from_version,
                                  author=author, author_kind=_kind(author, author_kind))
     except Refusal as e:
         _refusal(e)

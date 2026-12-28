@@ -387,4 +387,4 @@ def test_the_asops_stay_generic_and_gated(name):
     text = (ASOP_DIR / f"{name}.yaml").read_text()
     assert not re.search(r"/Users/|/home/|slack|jira|teams|outlook|github", text, re.I)
     gates = re.findall(r"check: >-\n\s+(.*)", text)
-    assert len(gates) == 3 and all(g.startswith("agentic-co owed check ") for g in gates)
+    assert len(gates) == (4 if name == "owed-reply-track" else 3) and all(g.startswith("agentic-co owed check ") for g in gates)

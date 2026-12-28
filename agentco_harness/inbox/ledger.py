@@ -132,6 +132,15 @@ class OpenLoopLedger:
         self._save(items)
         return True
 
+    def annotate(self, keys: Iterable[str], fields: dict[str, Any]) -> None:
+        """Add ``fields`` to the entries of ``keys`` that exist; status is untouched."""
+        items = self._load()
+        found = [k for k in keys if k in items]
+        for k in found:
+            items[k].update(fields)
+        if found:
+            self._save(items)
+
     def observe_own_reply(self, container: str, thread_ts: str) -> list[str]:
         items = self._load()
         closed = []
