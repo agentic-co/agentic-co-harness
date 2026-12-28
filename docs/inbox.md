@@ -275,6 +275,11 @@ filters appears once and two comments in the same second stay two.
   prompt would name.
 - A later comment, review comment or review of yours on the same issue or PR closes the loop.
 
+Failing checks on a pull request you opened come from its check runs (`pull_request_read`,
+`get_check_runs`), with legacy commit statuses as a fallback. They are seen only when the pull
+request itself has been updated since the last run: a check that fails later without any other
+change is not listed.
+
 ### `source: ado` (Azure DevOps MCP server)
 
 For teams whose code lives in Azure DevOps. Server: microsoft/azure-devops-mcp, registered as

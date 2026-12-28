@@ -4,7 +4,9 @@
 # `claude mcp list` and probe each allowed tool on the node; rename entries if the server's
 # tool names differ. Only read tools are allowed; every write tool known to the server is denied
 # by name. `issue_read` / `pull_request_read` take a `method` argument (get, get_comments,
-# get_status, ...): they are read-only entry points, the adapter prompt names the methods.
+# get_check_runs, get_status, ...): they are read-only entry points, the adapter prompt names
+# the methods. Failing checks on your own pull request come from get_check_runs (GitHub Actions
+# and other apps), with get_status (legacy commit statuses) as the fallback; no extra tool needed.
 #
 # Registered by a Claude Code plugin, the server is listed as `plugin:github:github` and its tools
 # are `mcp__plugin_github_github__<tool>`: set mcp_server to the listed name and use that prefix in

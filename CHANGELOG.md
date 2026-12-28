@@ -11,6 +11,8 @@ versioning.
 - One owed item per pull request: a later run updates it, with the open review comments and the
   count of open and resolved threads. Fixes: a pull request matching two inbox filters appeared
   twice, and two comments in the same second were collapsed into one.
+- GitHub inbox: failing GitHub Actions checks on your own pull request are seen (check runs), not
+  only legacy commit statuses.
 - Each feed run prints a start and an end line to stderr (profile, what, duration, outcome), so
   `agentic-co cycle` is not silent during a long read.
 - Jira inbox and owed context fetcher: a plugin- or connector-registered server works; the tool

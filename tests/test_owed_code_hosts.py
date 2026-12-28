@@ -249,3 +249,32 @@ def test_the_jira_fetcher_uses_the_profiles_tool_prefix(monkeypatch):
     prof = profile(JIRA_PLUGIN, JIRA_LEAVES)
     _ctx, seen = _fetch("jira", "https://acme.example/browse/PROJ-1", monkeypatch, prof)
     assert JIRA_PLUGIN + "getJiraIssue" in seen[0] and "mcp__atlassian__" not in seen[0]
+
+
+@pytest.mark.parametrize("facts,failing", [
+    ({"check_runs": [{"status": "completed", "conclusion": "success"},
+                     {"status": "completed", "conclusion": "failure"}], "checks_state": "pending"}, True),
+    ({"check_runs": [{"status": "completed", "conclusion": "timed_out"}]}, True),
+    ({"checks_state": "failure"}, True),                      # legacy status only
+    ({"checks_state": "error", "check_runs": []}, True),
+    ({"check_runs": [{"status": "completed", "conclusion": "cancelled"},
+                     {"status": "in_progress", "conclusion": None}], "checks_state": "pending"}, False),
+])
+def test_failing_checks_come_from_check_runs_or_the_legacy_status(facts, failing):
+    from agentco_harness.ext.github_inbox import OUTPUT_SCHEMA, GithubInboxAdapter
+    from agentco_harness.feeds.runner import _check
+    from agentco_harness.inbox import Container
+
+    prompts = []
+    data = {"items": [row(author=ME, **facts)], "next_cursor": None}
+    assert _check(OUTPUT_SCHEMA, data) is None
+
+    def feed(prompt):
+        prompts.append(prompt)
+        return FeedResult(data)
+
+    a = GithubInboxAdapter(user_id=ME, filters=[{"id": "mine", "query": "is:pr author:@me"}], feed_run=feed,
+                           clock=lambda: NOW.timestamp())
+    (got,), _ = a.fetch(Container("mine", "channel"), None)
+    assert got.addressed_to_me is failing
+    assert "get_check_runs" in prompts[0] and "get_status" in prompts[0]

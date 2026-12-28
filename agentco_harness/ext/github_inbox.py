@@ -104,7 +104,10 @@ _ACTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\[\]-]{0,59}\Z")  # logins incl
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 _COMMENT_ID_RE = re.compile(r"^\d{1,18}\Z")
 _PAGE_RE = re.compile(r"^\d{1,4}\Z")
-_CHECKS = ("failure", "success", "pending")
+_FAILED_STATES = ("failure", "error")  # legacy combined commit status
+# Check-run conclusions (GitHub Actions and other apps). "cancelled" is left out: a superseded
+# run is cancelled and says nothing about the code.
+_FAILED_CONCLUSIONS = ("failure", "timed_out", "action_required", "startup_failure")
 REVIEW_REASON = "review_comment"
 # comment_type -> permalink anchor prefix. Ids of different types are separate spaces.
 _ANCHORS = {"issue": "issuecomment-", "review_comment": "discussion_r", "review": "pullrequestreview-"}
@@ -136,6 +139,10 @@ _ITEM_SCHEMA = {
         "assignees": {"type": "array", "items": {"type": "string"}},
         "requested_reviewers": {"type": "array", "items": {"type": "string"}},
         "checks_state": {"type": ["string", "null"]},
+        "check_runs": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"status": {"type": ["string", "null"]}, "conclusion": {"type": ["string", "null"]}},
+        }},
         "comment_id": {"type": ["string", "integer"]},
         "comment_type": {"type": "string"},
         "text": {"type": "string"},
@@ -534,10 +541,13 @@ class GithubInboxAdapter:
         return (repo if isinstance(repo, str) else "", num if isinstance(num, int) else 0)
 
     def _failing_own(self, row: Mapping[str, Any]) -> bool:
-        return (
-            row.get("is_pr") is True and row.get("checks_state") == "failure"
-            and self._own(row.get("author"))
-        )
+        """A failed check run, or a failed legacy commit status, on a PR the user opened."""
+        if row.get("is_pr") is not True or not self._own(row.get("author")):
+            return False
+        runs = row.get("check_runs")
+        failed_run = isinstance(runs, list) and any(
+            isinstance(r, Mapping) and str(r.get("conclusion")).lower() in _FAILED_CONCLUSIONS for r in runs)
+        return failed_run or str(row.get("checks_state")).lower() in _FAILED_STATES
 
     def _threads(self, row: Mapping[str, Any]) -> dict | None:
         """Open and resolved review threads of the item row's pull request."""
@@ -710,8 +720,10 @@ class GithubInboxAdapter:
             "assignees' logins (empty array if none). For a pull request also read it with "
             f"{pr_tool} (method get) and set requested_reviewers = the logins of its requested "
             f"reviewers. If the pull request's author login is {me}, also call {pr_tool} with "
-            "method get_status and set checks_state to \"failure\", \"success\" or \"pending\" "
-            "(the overall combined check state); otherwise leave checks_state null. "
+            "method get_check_runs and set check_runs to one {status, conclusion} per check run, "
+            "copied exactly; then call it with method get_status and set checks_state to the "
+            "combined commit status `state` exactly as returned. If a method is not available, "
+            "leave its field out. For other authors leave both out. "
             f"Then for EACH result read its comments. For an issue: {issue_tool} method "
             f"get_comments. For a pull request make all three calls with {pr_tool}: method "
             "get_comments (conversation comments, comment_type \"issue\"), method "
