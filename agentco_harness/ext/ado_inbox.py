@@ -63,7 +63,7 @@ from urllib.parse import quote, urlsplit
 from ..feeds import FeedFailure, FeedProfile, FeedResult, run_feed
 from ..feeds.toolnames import require_allowed, resolve_tool_prefix
 from ..inbox import Container, InboxItem, WatermarkStore, register_inbox_adapter
-from ..inbox.codehost import facts
+from ..inbox.codehost import facts, item_id, thread_counts
 from .github_inbox import REVIEW_REASON, _actor_key
 from .jira_inbox import _EPOCH_RE, _FILTER_ID_RE, _num, to_epoch
 
@@ -83,6 +83,8 @@ _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f/\\?#]{1,100}\Z")  # repo / project in a
 _PAGE_RE = re.compile(r"^\d{1,5}\Z")
 _IDENTITY_RE = re.compile(r"<([^<>]{1,128})>\s*\Z")  # "Display Name <unique name>"
 _SYSTEM_COMMENT = ("system", "3")  # commentType: name, or the SDK's enum number
+_THREAD_OPEN = ("active", "pending", "1", "6")  # thread status: name, or the enum number
+_THREAD_DONE = ("fixed", "wontfix", "closed", "bydesign", "2", "3", "4", "5")
 
 _DEFAULT_PREFIX = "mcp__ado__"
 _TOOL_PRS = "repo_pull_request_org"
@@ -123,6 +125,11 @@ _ITEM_SCHEMA = {
         "deleted": {"type": ["boolean", "null"]},
         "text": {"type": ["string", "null"]},
         "reviewers": {"type": "array", "items": _REVIEWER},
+        "threads": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"thread_id": {"type": "integer"},
+                           "status": {"type": ["string", "integer", "null"]}},
+        }},
     },
 }
 OUTPUT_SCHEMA: dict = {
@@ -445,6 +452,7 @@ class AdoInboxAdapter:
         said: dict[tuple, list[Decimal]] = {}
         activity: dict[tuple, str] = {}
         titles = {self._ref(r): r.get("title") for r in pr_rows}
+        threads = {self._ref(r): self._threads(r) for r in pr_rows}
         for r in comments:
             ref = self._ref(r)
             pr = prs.get(ref)
@@ -460,7 +468,7 @@ class AdoInboxAdapter:
                 # Your own vote on someone else's PR answers it; your own pushes do not.
                 if pr is None or pr.mine or not pr.vote:
                     continue
-            it = self._comment(r, fid, kind, ts, pr, guid, titles.get(ref))
+            it = self._comment(r, fid, kind, ts, pr, guid, titles.get(ref), threads.get(ref))
             if it is not None:
                 out.append(it)
                 if not system and _num(ts) > eff:
@@ -478,21 +486,37 @@ class AdoInboxAdapter:
                     ts = later
                 if ts is None or any(abs(_num(ts) - c) <= slack for c in said.get(ref, ())):
                     continue
-                it = self._pull_request(r, fid, kind, ts)
+                it = self._pull_request(r, fid, kind, ts, threads.get(ref))
                 if it is not None:
                     out.append(it)
         return out
+
+    def _threads(self, r: Mapping[str, Any]) -> dict | None:
+        """Open and resolved threads of a pull request row (system threads have no status)."""
+        project, repo, pr_id = _name(r.get("project")), _name(r.get("repo")), _id(r.get("pr_id"))
+        raw = r.get("threads")
+        if not isinstance(raw, list) or not repo or pr_id is None:
+            return None
+        out = []
+        for t in raw[:MAX_COMMENT_ROWS]:
+            tid = _id(t.get("thread_id")) if isinstance(t, Mapping) else None
+            status = str(t.get("status")).lower() if tid else ""
+            if status in _THREAD_OPEN + _THREAD_DONE:
+                out.append((status in _THREAD_DONE, [pr_link(self._base_url, project, repo, pr_id, tid)]))
+        return thread_counts(out)
 
     def _item(self, fid: str, kind: str, key: str, **kw: Any) -> InboxItem:
         addressed = kw.get("addressed_to_me", False)
         item = InboxItem(
             source=SOURCE, container_id=fid, container_kind=kind,  # type: ignore[arg-type]
-            retention="strict" if addressed else "standard", **kw,
+            retention="strict" if addressed else "standard", item_id=item_id(key), **kw,
         )
         self._keys[id(item)] = key
         return item
 
-    def _pull_request(self, r: Mapping[str, Any], fid: str, kind: str, ts: str) -> InboxItem | None:
+    def _pull_request(
+        self, r: Mapping[str, Any], fid: str, kind: str, ts: str, threads: dict | None = None,
+    ) -> InboxItem | None:
         project, repo, pr_id = _name(r.get("project")), _name(r.get("repo")), _id(r.get("pr_id"))
         if not repo or pr_id is None:
             return None
@@ -502,12 +526,12 @@ class AdoInboxAdapter:
             permalink=pr_link(self._base_url, project, repo, pr_id),
             text=str(r.get("title") or ""),
             code=facts(repo=f"{project}/{repo}", number=pr_id, kind="pr", reason="review_request",
-                       who=_person(r.get("created_by")), title=r.get("title")),
+                       who=_person(r.get("created_by")), title=r.get("title"), threads=threads),
         )
 
     def _comment(
         self, r: Mapping[str, Any], fid: str, kind: str, ts: str, pr: _Pr | None, guid: str,
-        title: Any = "",
+        title: Any = "", threads: dict | None = None,
     ) -> InboxItem | None:
         project, repo, pr_id = _name(r.get("project")), _name(r.get("repo")), _id(r.get("pr_id"))
         tid, cid = _id(r.get("thread_id")), _id(r.get("comment_id"))
@@ -534,7 +558,7 @@ class AdoInboxAdapter:
             permalink=pr_link(self._base_url, project, repo, pr_id, tid),
             text=text,
             code=facts(repo=f"{project}/{repo}", number=pr_id, kind="pr", reason=why,
-                       who=display or unique, title=title),
+                       who=display or unique, title=title, threads=threads, type="review_comment"),
         )
 
     def _work_item(self, r: Mapping[str, Any], fid: str, kind: str) -> InboxItem | None:
@@ -610,7 +634,8 @@ class AdoInboxAdapter:
             "{unique_name, id, vote} per entry of `reviewers`. "
             f"Then for EACH of them call {self._tool[_TOOL_THREADS]} with action=\"list\", repositoryId = "
             "its repositoryId, pullRequestId, project, fullResponse=true, top=100 (raise skip by "
-            "100 until fewer than 100 threads come back). "
+            "100 until fewer than 100 threads come back). On its \"pr\" row set threads to one "
+            "{thread_id, status = `status` exactly as returned, null if absent} per thread. "
             f"For EACH comment in those threads with publishedDate later than {self._since(eff)}, "
             "including system comments, emit a row of kind \"comment\": project, repo, pr_id, "
             "thread_id, comment_id = the comment's id, author = author.uniqueName, author_name = "

@@ -7,6 +7,7 @@ never by the model. The only free text is the pull request's title, truncated.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 CODE_HOSTS = ("github", "ado")
@@ -19,6 +20,20 @@ REASONS = {
     "checks_failing": "checks are failing on your pull request",
 }
 TITLE_CAP = 120
+
+
+def item_id(dedupe_key: str) -> str:
+    """One message, whichever filter returned it."""
+    return hashlib.sha256(dedupe_key.encode()).hexdigest()[:24]
+
+
+def thread_counts(threads: list[tuple[bool, list[str]]]) -> dict[str, Any] | None:
+    """``(resolved, comment links)`` per review thread -> counts and the links that are closed."""
+    if not threads:
+        return None
+    done = [links for resolved, links in threads if resolved]
+    return {"open": len(threads) - len(done), "resolved": len(done),
+            "closed": [u for links in done for u in links][:200]}
 
 
 def facts(*, repo: str, number: int, kind: str, reason: str = "", who: str = "",

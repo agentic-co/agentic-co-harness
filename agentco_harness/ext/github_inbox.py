@@ -86,7 +86,7 @@ from ..inbox import (
     WatermarkStore,
     register_inbox_adapter,
 )
-from ..inbox.codehost import facts
+from ..inbox.codehost import facts, item_id, thread_counts
 from .jira_inbox import _EPOCH_RE, _FILTER_ID_RE, _num, to_epoch
 
 SOURCE = "github"
@@ -139,6 +139,11 @@ _ITEM_SCHEMA = {
         "comment_id": {"type": ["string", "integer"]},
         "comment_type": {"type": "string"},
         "text": {"type": "string"},
+        "review_threads": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"resolved": {"type": "boolean"},
+                           "urls": {"type": "array", "items": {"type": "string"}}},
+        }},
     },
 }
 OUTPUT_SCHEMA: dict = {
@@ -489,7 +494,8 @@ class GithubInboxAdapter:
         for r in parsed:
             ref = self._ref(r)
             if r.get("kind") == "item":
-                about[ref] = {"title": r.get("title"), "why": self._involvement(r)}
+                about[ref] = {"title": r.get("title"), "why": self._involvement(r),
+                              "threads": self._threads(r)}
             if r.get("kind") == "item" and r.get("is_pr") is True and self._own(r.get("author")):
                 mine.add(ref)
             if r.get("kind") == "comment" and not _empty_review(r):
@@ -533,6 +539,25 @@ class GithubInboxAdapter:
             and self._own(row.get("author"))
         )
 
+    def _threads(self, row: Mapping[str, Any]) -> dict | None:
+        """Open and resolved review threads of the item row's pull request."""
+        repo, number = row.get("repo"), _number(row.get("number"))
+        raw = row.get("review_threads")
+        if not isinstance(raw, list) or not isinstance(repo, str) or not _REPO_RE.match(repo) or number is None:
+            return None
+        out = []
+        for t in raw[:MAX_COMMENT_ROWS]:
+            if not isinstance(t, Mapping) or not isinstance(t.get("resolved"), bool):
+                continue
+            links = []
+            for url in t.get("urls") or []:
+                base = accept_url(url, repo, number, self._base_url)
+                m = _ANCHOR_RE.search(url) if base else None
+                if m:
+                    links.append(f"{base}#{m.group(1)}{m.group(2)}")
+            out.append((t["resolved"], links))
+        return thread_counts(out)
+
     def _involvement(self, row: Mapping[str, Any]) -> str:
         if row.get("is_pr") is True and _ci_in(self._user_id, _logins(row.get("requested_reviewers"))):
             return "review_request"
@@ -574,6 +599,7 @@ class GithubInboxAdapter:
             if addressed:
                 why = "mention" if mentioned else REVIEW_REASON if on_mine else about.get("why") or "mention"
             who, heading = login, about.get("title")
+            threads, comment_type = about.get("threads"), ctype
             author = self._user_id if is_me else login
             name = "" if is_me else login
             link = self._link(row, repo, number, is_pr, _ANCHORS[ctype] + cid)
@@ -589,8 +615,11 @@ class GithubInboxAdapter:
             author, name = "GitHub", ""
             why = "checks_failing" if failing else self._involvement(row)
             who, heading = "checks" if failing else login, title
+            threads, comment_type = self._threads(row), ""
             link = self._link(row, repo, number, is_pr, None)
+        key = dedupe_key(repo, number, cid, ts)
         item = InboxItem(
+            item_id=item_id(key),
             author_name=name[:80],
             source=SOURCE,
             container_id=fid,
@@ -603,9 +632,9 @@ class GithubInboxAdapter:
             retention="strict" if addressed else "standard",
             text=text,
             code=facts(repo=repo, number=number, kind="pr" if is_pr else "issue", reason=why,
-                       who=who, title=heading),
+                       who=who, title=heading, threads=threads, type=comment_type),
         )
-        self._keys[id(item)] = dedupe_key(repo, number, cid, ts)
+        self._keys[id(item)] = key
         return item
 
     def _link(self, row: Mapping[str, Any], repo: str, number: int, is_pr: bool, anchor: str | None) -> str:
@@ -690,7 +719,9 @@ class GithubInboxAdapter:
             "\"review_comment\"; follow the `after` cursor to the last page; these have no id "
             "field, so set comment_id to the digits after discussion_r in html_url) and method "
             "get_reviews (review summaries, comment_type \"review\"; ts = `submitted_at`; skip "
-            "a review whose body is empty). Each list is oldest first: page to its end and keep "
+            "a review whose body is empty). On the pull request's item row also set review_threads "
+            "to one {\"resolved\": the thread's is_resolved flag, \"urls\": the html_url of each of "
+            "its comments} per thread returned by get_review_comments. Each list is oldest first: page to its end and keep "
             f"at most the {MAX_COMMENTS_PER_ISSUE} newest per result. For EACH of those created "
             f"later than {since} emit a row of kind \"comment\": repo, number, is_pr, "
             "comment_type, comment_id = the comment or review id, author = the author's login, "

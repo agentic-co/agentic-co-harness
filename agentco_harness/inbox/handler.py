@@ -355,13 +355,15 @@ def _entries(
 
 
 def dedupe_items(items: Sequence[InboxItem]) -> list[InboxItem]:
-    """One item per (container, ts). The same message can arrive from the channel
-    read, a tracked thread and the mentions sweep; keep the most specific copy
-    (addressed to the user, then not a sweep hit), in first-seen order."""
+    """One item per message. A message is identified by its ``item_id`` when the source
+    gives one (a pull request matching two filters; two comments in one second), else by
+    (container, ts): the same message can arrive from the channel read, a tracked thread
+    and the mentions sweep. Keeps the most specific copy (addressed to the user, then not
+    a sweep hit), in first-seen order."""
     best: dict[tuple[str, str], InboxItem] = {}
     order: list[tuple[str, str]] = []
     for it in items:
-        k = (it.container_id, it.ts)
+        k = ("id", it.item_id) if it.item_id else (it.container_id, it.ts)
         cur = best.get(k)
         if cur is None:
             best[k] = it

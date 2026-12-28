@@ -237,6 +237,9 @@ opens a loop and [owed replies](owed-replies.md) can file it. Forced this way it
 The loop and the brief state keep the pull request or work item title (truncated to 120
 characters); comment text is still never stored.
 
+A message is identified by its own id on these two sources, so a pull request matching two
+filters appears once and two comments in the same second stay two.
+
 ### `source: github` (GitHub MCP server)
 
 - `user_id`: your login. `filters` (or `jql_filters`): `[{id, query}]` in GitHub search syntax,

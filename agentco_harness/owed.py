@@ -268,7 +268,9 @@ def _when(loop: dict) -> float:
 def _describe_code(c: dict) -> tuple[str, str, str]:
     """(title, body, first_seen) for a pull request, issue or work item on a code host."""
     loops = sorted((x for x in c["loops"] if x.get("code")), key=_when)
-    latest = loops[-1]
+    threads = next((x["code"]["threads"] for x in reversed(loops) if x["code"].get("threads")), None)
+    still_open = _current(loops, (threads or {}).get("closed") or [])
+    latest = (still_open or loops)[-1]
     code = latest["code"]
     title = next((x["code"]["title"] for x in reversed(loops) if x["code"].get("title")), "")
     what = {"pr": "PR", "issue": "Issue", "workitem": "Work item"}[code["kind"]]
@@ -282,15 +284,41 @@ def _describe_code(c: dict) -> tuple[str, str, str]:
         f"From: {who}",
         f"Asked: {_line(latest['summary'], 280)}",
     ]
-    lines += _waiting_lines(loops)
+    if threads:
+        lines.append(f"Review threads: {threads['open']} open, {threads['resolved']} resolved")
+    lines += _waiting_lines(still_open)
     first = min(x["first_seen"] for x in c["loops"])
     lines.append(f"Waiting since {first[:16]} UTC. Source: {c['source']}.")
     return _line(f"{name}: {title}" if title else name, 160), "\n".join(lines), first
 
 
+def _current(loops: list[dict], closed: list[str]) -> list[dict]:
+    """Oldest first: what is still open. Comments stay one each unless their thread is resolved;
+    a review or a state (review requested, checks failing) is superseded by the next one."""
+    out: dict[tuple, dict] = {}
+    for x in loops:
+        if x["permalink"] in closed:
+            continue
+        code = x["code"]
+        if code.get("type") in ("review_comment", "issue"):
+            key: tuple = ("comment", x["key"])
+        else:
+            key = (code.get("type") or code.get("reason"), code.get("who"))
+        out.pop(key, None)
+        out[key] = x
+    return list(out.values())
+
+
 def _waiting_lines(loops: list[dict]) -> list[str]:
-    return [f"Waiting on you: {x['code'].get('who') or x['who']}: {_line(x['summary'], 280)} {x['permalink']}".rstrip()
-            for x in loops[-10:]]
+    if not loops:
+        return ["Nothing open in what was last read; answer or close it."]
+    lines = ["Waiting on you, newest first:"]
+    for x in loops[::-1][:10]:
+        who = x["code"].get("who") or x["who"]
+        lines.append(f"- {who}: {_line(x['summary'], 280)} {x['permalink']}".rstrip())
+    if len(loops) > 10:
+        lines.append(f"- and {len(loops) - 10} earlier")
+    return lines
 
 
 def _describe(c: dict) -> tuple[str, str, str]:

@@ -165,3 +165,45 @@ def test_the_ado_fetcher_uses_the_profiles_tool_prefix(monkeypatch):
 def test_a_link_that_is_not_an_item_is_never_read(monkeypatch, source, link):
     with pytest.raises(ContextUnavailable):
         _fetch(source, link, monkeypatch, profile())
+
+
+def test_reviews_of_one_pull_request_are_one_item_that_a_later_run_updates(tmp_path, monkeypatch):
+    box = Inbox(tmp_path, monkeypatch)
+    box.triage([row(author=ME), comment(1, 1, ctype="review")])
+    (item,) = box.owed()
+    threads = [{"resolved": True, "urls": [PR + "#discussion_r2"]},
+               {"resolved": False, "urls": [PR + "#discussion_r3"]}]
+    box.triage([row(30, author=ME, review_threads=threads), comment(2, 20), comment(3, 21),
+                comment(4, 25, ctype="review")])
+    (again,) = box.owed()
+    body = again.description
+    assert again.id == item.id and again.title == item.title
+    assert "Review threads: 1 open, 1 resolved" in body
+    assert "#discussion_r3" in body and "#discussion_r2" not in body           # resolved
+    assert "#pullrequestreview-4" in body and "#pullrequestreview-1" not in body  # latest review wins
+
+
+def test_two_comments_in_one_second_are_two(tmp_path, monkeypatch):
+    box = Inbox(tmp_path, monkeypatch)
+    box.triage([row(author=ME), comment(1, 5), comment(2, 5)])
+    assert len(OpenLoopLedger(box.node.state).open_items()) == 2
+    (item,) = box.owed()
+    assert "#discussion_r1" in item.description and "#discussion_r2" in item.description
+
+
+@pytest.mark.parametrize("rows", [[row(requested_reviewers=[ME])], [row(author=ME), comment(1, 5)]])
+def test_a_pull_request_matching_two_filters_appears_once(tmp_path, monkeypatch, rows):
+    box = Inbox(tmp_path, monkeypatch, filters=("reviews", "mentions"))
+    out = box.triage(rows, rows)
+    assert out.counts["items"] == 1 and len(OpenLoopLedger(box.node.state).open_items()) == 1
+    assert len(box.owed()) == 1
+
+
+def test_ado_thread_status_is_counted():
+    from agentco_harness.ext.ado_inbox import AdoInboxAdapter
+
+    a = AdoInboxAdapter(user_id="octo@example.com", workspace_base_url="https://dev.azure.com/acme",
+                        filters=[{"id": "mine", "query": "created"}], feed_run=lambda p: None)
+    got = a._threads({"project": "Widgets", "repo": "api", "pr_id": 12, "threads": [
+        {"thread_id": 1, "status": "active"}, {"thread_id": 2, "status": 2}, {"thread_id": 3, "status": None}]})
+    assert (got["open"], got["resolved"]) == (1, 1) and got["closed"][0].endswith("discussionId=2")

@@ -94,7 +94,12 @@ behind it fails visibly (a new step for a person waits for that person).
 
 Code-host items are titled `owner/repo#N: title` (`project/repo!N: title` for an Azure DevOps pull
 request) and carry the link, repository, number, why it is yours, who asked and a short summary of
-what is asked. Tool names follow the feed profile's `allowed_tools`, as in the inbox triage.
+what is asked.
+
+One pull request is one item, however many reviews and comments arrive: a later run rewrites the
+same item. It lists the comments still open (review threads read as resolved are dropped, the
+latest review replaces the reviewer's earlier one) and the count of open and resolved threads.
+Thread state is as of the last run that saw the pull request change. Tool names follow the feed profile's `allowed_tools`, as in the inbox triage.
 
 To add one, subclass `OwedSource` (`agentco_harness/owed_sources.py`): `thread_id(ref)` and
 `fetch_context(ref, inbox_config, open_feed)`, then `register_owed_source(name, factory)`.

@@ -30,7 +30,9 @@ class InboxItem:
     matching use it); ``author_name`` is a display name for humans, if known.
     ``thread_ts`` is the thread the item belongs to (empty for a top-level item).
     ``addressed_reason`` is a short code for why ``addressed_to_me`` is true when it
-    is not a plain mention (e.g. ``review_comment``); never message text."""
+    is not a plain mention (e.g. ``review_comment``); never message text.
+    ``item_id`` is the message's own identity where the source has one (a hash, so it is
+    safe in keys and pings); without it, ``(container_id, ts)`` identifies the item."""
 
     source: str
     container_id: str
@@ -43,6 +45,7 @@ class InboxItem:
     author_name: str
     thread_ts: str
     addressed_reason: str
+    item_id: str
 
     def __init__(
         self,
@@ -60,6 +63,7 @@ class InboxItem:
         thread_ts: str = "",
         addressed_reason: str = "",
         code: dict[str, Any] | None = None,
+        item_id: str = "",
     ) -> None:
         for name, value in (
             ("source", source),
@@ -73,6 +77,7 @@ class InboxItem:
             ("author_name", author_name),
             ("thread_ts", thread_ts),
             ("addressed_reason", addressed_reason),
+            ("item_id", item_id),
         ):
             object.__setattr__(self, name, value)
         # Deliberately outside dataclass fields; see module docstring.
@@ -103,6 +108,7 @@ class InboxItem:
             "author_name": self.author_name,
             "thread_ts": self.thread_ts,
             "addressed_reason": self.addressed_reason,
+            "item_id": self.item_id,
         }
 
 

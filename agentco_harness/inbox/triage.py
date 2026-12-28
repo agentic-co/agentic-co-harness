@@ -55,6 +55,8 @@ class TriageResult:
 
 def item_key(item: InboxItem) -> str:
     """Stable key from metadata only (never from text)."""
+    if item.item_id:
+        return "\x1f".join((item.source, "id", item.item_id))
     return "\x1f".join((item.source, item.container_id, item.ts))
 
 
