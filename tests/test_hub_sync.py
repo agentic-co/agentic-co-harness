@@ -326,3 +326,34 @@ def test_the_work_commands_round_trip_through_the_hub(hub, tmp_path, monkeypatch
     bead = again.output.split()[0]
     assert run("work", "decline", bead, "--reason", "nope").exit_code == 0
     assert [i for i in state.items.values() if i["title"] == "Other"][0]["assigned_agent"] is None
+
+
+def test_work_done_settles_an_item_another_node_filed(hub, tmp_path, monkeypatch):
+    state, url = hub
+    monkeypatch.setenv("AGENTCO_HUB_SECRET", SECRET)
+
+    def node(name):
+        cfg = tmp_path / f"{name}.yaml"
+        cfg.write_text(f"tasks_path: {tmp_path}/{name}.jsonl\nhub:\n  url: {url}\n  actor: rt\n  human: dana\n")
+        return lambda *a: CliRunner().invoke(main, ["--config", str(cfg), *a])
+
+    first, second = node("first"), node("second")
+    out = first("work", "new", "Review the widget export", "--assign", "dana", "--json")
+    item = json.loads(out.output.strip().splitlines()[-1])["hubItem"]
+    done = second("work", "done", item, "-r", "reviewed")          # the second node holds no bead for it
+    assert done.exit_code == 0, done.output
+    assert "done at the hub" in done.output
+    assert state.items[item]["status"] == "done"
+
+
+def test_work_done_on_an_unknown_reference_still_fails(hub, tmp_path, monkeypatch):
+    state, url = hub
+    monkeypatch.setenv("AGENTCO_HUB_SECRET", SECRET)
+    with_hub = tmp_path / "a.yaml"
+    with_hub.write_text(f"tasks_path: {tmp_path}/a.jsonl\nhub:\n  url: {url}\n  actor: rt\n  human: dana\n")
+    out = CliRunner().invoke(main, ["--config", str(with_hub), "work", "done", "w-nope"])
+    assert out.exit_code != 0 and "did not settle" in out.output
+    no_hub = tmp_path / "b.yaml"
+    no_hub.write_text(f"tasks_path: {tmp_path}/b.jsonl\n")
+    out = CliRunner().invoke(main, ["--config", str(no_hub), "work", "done", "w-nope"])
+    assert out.exit_code != 0 and "no work item" in out.output

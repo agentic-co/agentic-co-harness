@@ -3774,6 +3774,25 @@ def work_list(ctx, show_all, as_json):
         click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){draft}{err}")
 
 
+def _work_done_at_hub(config, ref, result) -> bool:
+    """Settle an item this node holds no bead for (another of the person's nodes filed it).
+
+    The hub decides whether this node's credential answers for the assignee. False when no
+    hub is configured, so the caller reports the unknown reference as before."""
+    from .hub_client import HubRefusal, HubUnreachable, client_from_config
+    if not config.hub.url:
+        return False
+    try:
+        client = client_from_config(config)
+        if client is None:
+            return False
+        client.resolve(ref, "done", result=result)
+    except (HubRefusal, HubUnreachable) as e:
+        raise click.ClickException(f"the hub did not settle {ref}: {e}")
+    click.echo(f"done at the hub: {ref}")
+    return True
+
+
 @work.command("done")
 @click.argument("ref")
 @click.option("--result", "-r", default=None)
@@ -3782,7 +3801,12 @@ def work_done(ctx, ref, result):
     """Complete a work item and report it to the hub."""
     config = Config.load(ctx.obj["config_path"])
     beads = open_lifecycle(config.tasks_path)
-    task = _work_bead(beads, ref)
+    try:
+        task = _work_bead(beads, ref)
+    except click.ClickException:
+        if not _work_done_at_hub(config, ref, result):
+            raise
+        return
     from .humans import is_human_assigned
     if not is_human_assigned(task):
         raise click.ClickException(f"{task.id} is not a person's work item")
