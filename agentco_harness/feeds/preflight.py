@@ -10,7 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from .profile import FeedProfile
+from .profile import FeedProfile, account_launcher
 
 RunCmd = Callable[..., "subprocess.CompletedProcess"]
 
@@ -37,7 +37,7 @@ def default_run(argv, *, input=None, timeout=60, cwd=None):
 
 
 def preflight_command(profile: FeedProfile) -> list[str]:
-    return ["direnv", "exec", profile.workdir, "claude", "mcp", "list"]
+    return [*account_launcher(profile.workdir), "claude", "mcp", "list"]
 
 
 def _fail(profile: FeedProfile, reason: str, detail: str = "") -> PreflightFailure:

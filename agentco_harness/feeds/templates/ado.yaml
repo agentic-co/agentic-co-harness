@@ -1,16 +1,49 @@
-# UNVERIFIED — fill tool names from claude mcp list + a headless probe.
-# Placeholder ado feed profile (work items and pull requests). It does NOT load until allowed_tools is
-# filled with explicit full names (mcp__<server>__<tool>, no wildcards, no
-# write verbs) and denied_tools lists the server's write tools.
+# Azure DevOps feed profile (read-only). UNVERIFIED: written from the source of Microsoft's
+# Azure DevOps MCP server (microsoft/azure-devops-mcp, local server `@azure-devops/mcp`), never
+# probed against a live organization. Every tool name below was read from that source: the reads
+# and the writes present in release v2.11.1, plus later names on its main branch
+# (advsec_download_sarif, advsec_submit_triage_signals). Releases older than 2.11 and Microsoft's
+# hosted remote server may use other names: NOT confirmed here. Before first use confirm the
+# registration name with `claude mcp list` (assumed `ado`), pin a server version, and probe each
+# allowed tool on the node. Only the three read tools the adapter uses are allowed. They take an
+# `action` argument; its values are reads. Tools that write remotely or save a file locally are
+# denied by name.
+#
+# Registered under another name (a plugin such as `plugin:ado:ado`, or a connector), the tools are
+# e.g. `mcp__plugin_ado_ado__<tool>`: set mcp_server to the listed name and use that prefix in BOTH
+# tool lists. The adapter takes the prefix from allowed_tools.
 name: ado-example
 kind: ado
 workdir: ~/feeds/ado-example         # directory containing the .envrc
-mcp_server: "<server>"
+mcp_server: ado                      # as shown by `claude mcp list`
 data_class: CONFIDENTIAL
-max_turns: 12
+max_turns: 40                        # one thread read per pull request
 refresh_hint: "Re-authenticate the ado MCP in a claude session in the workdir (/mcp)."
-allowed_tools: []   # UNVERIFIED: read-only tools only
-denied_tools: []    # UNVERIFIED: every write tool the server exposes
+allowed_tools:
+  - mcp__ado__repo_pull_request_org
+  - mcp__ado__repo_pull_request_thread
+  - mcp__ado__wit_work_item
+denied_tools:
+  - mcp__ado__repo_pull_request_write
+  - mcp__ado__repo_pull_request_thread_write
+  - mcp__ado__repo_create_branch
+  - mcp__ado__repo_file_write
+  - mcp__ado__wit_work_item_write
+  - mcp__ado__wit_work_item_comment_write
+  - mcp__ado__wit_work_item_link_write
+  - mcp__ado__wit_work_item_attachment            # can save a file locally
+  - mcp__ado__wit_work_item_attachment_upload
+  - mcp__ado__wit_work_item_attachment_link
+  - mcp__ado__work_iteration_write
+  - mcp__ado__work_capacity_write
+  - mcp__ado__pipelines_write
+  - mcp__ado__pipelines_artifact                  # download action saves files locally
+  - mcp__ado__wiki_upsert_page
+  - mcp__ado__testplan_test_plan_write
+  - mcp__ado__testplan_test_suite_write
+  - mcp__ado__testplan_test_case_write
+  - mcp__ado__advsec_submit_triage_signals
+  - mcp__ado__advsec_download_sarif
 output_schema:
   type: object
   required: [items]

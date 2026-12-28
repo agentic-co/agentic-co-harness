@@ -4,14 +4,15 @@
 
 A feed profile is a directory bound by direnv (`.envrc`) to one Claude config
 (`CLAUDE_CONFIG_DIR`, possibly a Bedrock setup), plus a per-connection list of
-read-only tools. The harness runs `direnv exec <workdir> claude -p ...`, so the
+read-only tools. The harness runs `direnv exec <workdir> claude -p ...` (plain `claude -p` when no
+`.envrc` exists in the workdir or above it: a machine with a single Claude login needs no direnv), so the
 child inherits that directory's account and MCP servers. Slack, Jira, Teams and
 Azure DevOps (messages, email, tasks) all use the same mechanism; only the
 profile's tool lists differ.
 
 Code: `agentco_harness/feeds/` (`profile.py`, `preflight.py`, `runner.py`,
-`templates/*.yaml`). The Slack and Jira templates ship verified; the others are
-placeholders that refuse to load until filled.
+`templates/*.yaml`). The Slack and Jira templates ship verified; the others (GitHub,
+Azure DevOps, Outlook, Teams) are headed UNVERIFIED until probed on a node.
 
 ## Adding a connection
 
@@ -94,3 +95,9 @@ never as zero items. A run whose output is missing, not JSON, or violates
   plugins are. For a Bedrock-bound feed, use the plugin MCP.
 - **Untrusted text**: message bodies are data. The prompt goes to the child on
   stdin; no shell is involved at any point.
+
+## Progress lines
+
+Every run prints two lines to stderr, so a long read is not silent: `[feed] <profile name>: <what>…`
+when it starts, and the same label with `ok` or `failed: <reason>` and the duration when it ends.
+Nothing read from the source is in them.

@@ -152,3 +152,18 @@ def load_profile(path: str | Path) -> FeedProfile:
 
 def schema_json(profile: FeedProfile) -> str:
     return json.dumps(profile.output_schema, sort_keys=True)
+
+
+def account_launcher(workdir: str) -> list[str]:
+    """argv prefix that binds a feed run to its account.
+
+    A workdir under an ``.envrc`` (its own or a parent's, as direnv resolves it) runs through
+    ``direnv exec``, which is what selects that account's Claude config. A workdir with no
+    ``.envrc`` anywhere above it has nothing to load: the run uses the machine's own Claude
+    login, and direnv need not be installed. A node that holds a single account is that case.
+    """
+    here = Path(workdir).expanduser()
+    for d in (here, *here.parents):
+        if (d / ".envrc").is_file():
+            return ["direnv", "exec", str(workdir)]
+    return []

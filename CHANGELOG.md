@@ -8,6 +8,42 @@ versioning.
 
 ### Added
 
+- One owed item per pull request: a later run updates it, with the open review comments and the
+  count of open and resolved threads. Fixes: a pull request matching two inbox filters appeared
+  twice, and two comments in the same second were collapsed into one.
+- GitHub inbox: failing GitHub Actions checks on your own pull request are seen (check runs), not
+  only legacy commit statuses.
+- Each feed run prints a start and an end line to stderr (profile, what, duration, outcome), so
+  `agentic-co cycle` is not silent during a long read.
+- Jira inbox and owed context fetcher: a plugin- or connector-registered server works; the tool
+  prefix comes from the feed profile.
+- Owed replies cover GitHub and Azure DevOps: review requests, mentions, assignments, review
+  comments and failing checks on your pull request become owed work items (link, repository,
+  number, title, why, who asked, what is asked), with a context fetcher for drafts.
+- Azure DevOps inbox source (`source: ado`, `ext/ado_inbox.py`): pull requests you review, comment
+  threads on pull requests you opened, and work items assigned to you, read through the feeds
+  runner. `templates/ado.yaml` is filled from the public source of microsoft/azure-devops-mcp
+  (UNVERIFIED live).
+- GitHub inbox: a comment, review comment or review body by anyone else on a PR you opened is now
+  addressed to you, with the reason `review_comment`, so automatic reviewers surface without
+  mentioning you. `adapter_options.own_pr_comments: false` turns it off; `ignore_authors` skips
+  listed logins. The fetch prompt now asks for review threads and review summaries, and the
+  template's `max_turns` is 40.
+
+### Fixed
+
+- GitHub inbox: a plugin- or connector-registered server works. The tool prefix comes from the
+  profile's `allowed_tools` (or `adapter_options.tool_prefix`) instead of `mcp__github__`.
+- GitHub inbox: filters with `is:pr` now use `search_pull_requests`. `search_issues` adds
+  `is:issue` to the query, so they would have returned nothing. Review comments, which have no id
+  field, are no longer dropped, and their permalinks use the right anchor.
+
+### Added
+
+- Owed replies (off by default): `agentic-co owed run|draft|list` and the ASOPs `owed-reply-track` and
+  `owed-reply-draft` (`asops/owed-replies/`). What the inbox triage says is waiting on you becomes one work item
+  per conversation, closed when you reply; urgent or old ones get a draft with evidence, never sent.
+  See `docs/owed-replies.md`.
 - Company rituals: `agentic-co ritual gather|check|file|run` and the generic ASOPs `company-standup`,
   `company-standdown` and `company-weekly-retro` (`asops/company-rituals/`). Each node reads only the sources its
   own `extension_settings.ritual` config names and files decisions (with summary and options) and follow-ups as work

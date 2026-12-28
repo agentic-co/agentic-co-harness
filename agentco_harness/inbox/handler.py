@@ -35,11 +35,12 @@ import yaml
 
 from .. import schedules
 from ..feeds import FeedFailure, FeedResult, PreflightFailure, ProfileError, load_profile, preflight, run_feed
+from ..feeds.toolnames import ToolPrefixError
 from .brief import BriefEntry, BriefWriter, VerbatimLeakError
 from .daily import AssignedTracker, DayLog, render_section, write_daily
 from .ledger import OpenLoopLedger
 from .model import InboxItem
-from .triage import TriageConfig, TriageResult, floor_reason, item_key, triage
+from .triage import TriageConfig, TriageResult, floor_reason, floor_text, item_key, triage
 from .urgent import UrgentNotifier, build_notifier, build_urgent_payload
 from .watermark import WatermarkStore
 
@@ -51,8 +52,8 @@ DEFAULT_SILENT_PERIODS = 3
 DEFAULT_LOOKBACK_HOURS = 24.0
 DEFAULT_LABEL_BATCH = 15
 DEFAULT_LOOP_MAX_AGE_DAYS = 14.0
-SOURCES = ("slack", "jira", "outlook", "teams", "github")
-FILTER_SOURCES = ("jira", "github")  # containers are configured queries, not ids
+SOURCES = ("slack", "jira", "outlook", "teams", "github", "ado")
+FILTER_SOURCES = ("jira", "github", "ado")  # containers are configured queries, not ids
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -93,7 +94,7 @@ class InboxConfig:
     feed_profile: str
     output_dir: str
     source: str = "slack"  # which registered inbox adapter reads the feed (see SOURCES)
-    jql_filters: tuple[tuple[str, str], ...] = ()  # jira/github: (filter id, query); ids become the allowlist
+    jql_filters: tuple[tuple[str, str], ...] = ()  # jira/github/ado: (filter id, query); ids become the allowlist
     user_name: str = ""  # display name, for sources that can only match mentions by name (teams)
     adapter_options: Mapping[str, Any] = field(default_factory=dict)  # passed to the adapter as-is
     state_dir: str = ""
@@ -338,25 +339,31 @@ def _entries(
         seen.add(r.item_key)
         it = by_key[r.item_key]
         why = floor_reason(it, tconf) if tconf is not None else None
+        summary = r.reason or r.label
+        if why == "review_comment" and not summary.startswith(floor_text(why)):
+            summary = f"{floor_text(why)}: {summary}"  # so briefs tell it from a mention
         out.append(BriefEntry(
             item_key=r.item_key, label=r.label, reason=r.reason, floor=r.floor,  # type: ignore[arg-type]
             source=it.source, container=it.container_id, container_kind=it.container_kind,
             author=it.author, ts=it.ts, permalink=it.permalink, retention=it.retention,
-            summary=r.reason or r.label, author_name=it.author_name, thread_ts=it.thread_ts,
-            addressed=why in ("dm", "mention"),
-            urgent=r.label == "needs_reply" and why is not None and why in urgent_reasons,
+            summary=summary, author_name=it.author_name, thread_ts=it.thread_ts,
+            addressed=why in ("dm", "mention", "review_comment"),
+            urgent=r.label == "needs_reply" and not r.forced and why is not None and why in urgent_reasons,
+            code=it.code,
         ))
     return out
 
 
 def dedupe_items(items: Sequence[InboxItem]) -> list[InboxItem]:
-    """One item per (container, ts). The same message can arrive from the channel
-    read, a tracked thread and the mentions sweep; keep the most specific copy
-    (addressed to the user, then not a sweep hit), in first-seen order."""
+    """One item per message. A message is identified by its ``item_id`` when the source
+    gives one (a pull request matching two filters; two comments in one second), else by
+    (container, ts): the same message can arrive from the channel read, a tracked thread
+    and the mentions sweep. Keeps the most specific copy (addressed to the user, then not
+    a sweep hit), in first-seen order."""
     best: dict[tuple[str, str], InboxItem] = {}
     order: list[tuple[str, str]] = []
     for it in items:
-        k = (it.container_id, it.ts)
+        k = ("id", it.item_id) if it.item_id else (it.container_id, it.ts)
         cur = best.get(k)
         if cur is None:
             best[k] = it
@@ -378,6 +385,7 @@ def _adapter_module(source: str) -> Any:
 def build_inbox_adapter(
     config: InboxConfig, feed_run: Callable[[str], Any], wm: WatermarkStore, now: datetime,
     assigned_run: Callable[[str], Any] | None = None,
+    allowed_tools: Sequence[str] | None = None,
 ) -> Any:
     """The adapter for ``config.source``. Only the source-specific kwargs differ."""
     kw: dict[str, Any] = dict(
@@ -389,9 +397,12 @@ def build_inbox_adapter(
     if config.user_name:
         kw["user_name"] = config.user_name
     kw.update(config.adapter_options)
-    if config.source == "github":
+    if config.source in ("github", "ado"):
         kw["filters"] = [{"id": i, "query": q} for i, q in config.jql_filters]
+        # The profile's allowlist, never node config, says which tools exist.
+        kw["allowed_tools"] = allowed_tools
     if config.source == "jira":
+        kw["allowed_tools"] = allowed_tools
         kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
         if config.assigned_jql:
             kw["assigned_jql"] = config.assigned_jql
@@ -489,14 +500,20 @@ def run_inbox_triage(
         _kw = {"run_cmd": run_cmd} if run_cmd is not None else {}
         _pa = dataclasses.replace(profile, output_schema=OUTPUT_SCHEMA)
         _pl = dataclasses.replace(profile, output_schema=LABELLER_SCHEMA)
-        feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, **_kw)  # noqa: E731
-        label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, **_kw)  # noqa: E731
+        what = f"{config.source} inbox read"
+        feed_run = lambda prompt: run_feed(_pa, prompt, do_preflight=False, what=what, **_kw)  # noqa: E731
+        label_run = lambda prompt: run_feed(_pl, prompt, do_preflight=False, what="labelling", **_kw)  # noqa: E731
         assigned_schema = getattr(_adapter_module(config.source), "ASSIGNED_SCHEMA", None)
         if assigned_schema is not None:
             _ps = dataclasses.replace(profile, output_schema=assigned_schema)
-            assigned_run = lambda prompt: run_feed(_ps, prompt, do_preflight=False, **_kw)  # noqa: E731
+            assigned_run = lambda prompt: run_feed(  # noqa: E731
+                _ps, prompt, do_preflight=False, what="assigned issues read", **_kw)
     if adapter is None:
-        adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run)
+        try:
+            adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run,
+                                          allowed_tools=profile.allowed_tools)
+        except ToolPrefixError as e:
+            return fail("profile", f"FEED FAILED: {str(e)[:200]}")
     ledger = OpenLoopLedger(state, clock=lambda: now)
 
     start = clock()

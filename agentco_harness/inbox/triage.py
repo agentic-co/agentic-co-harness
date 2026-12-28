@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
 from ..egress import check_egress
+from .codehost import CODE_HOSTS
 from .model import InboxItem
 
 LABELS = ("needs_reply", "fyi", "knowledge", "noise", "unclassified")
@@ -48,10 +49,14 @@ class TriageResult:
     reason: str
     floor: bool
     permalink: str = field(default="", compare=False)
+    #: needs_reply because the source says so (a review request), not the labeller: owed, not urgent.
+    forced: bool = field(default=False, compare=False)
 
 
 def item_key(item: InboxItem) -> str:
     """Stable key from metadata only (never from text)."""
+    if item.item_id:
+        return "\x1f".join((item.source, "id", item.item_id))
     return "\x1f".join((item.source, item.container_id, item.ts))
 
 
@@ -67,7 +72,7 @@ def floor_reason(item: InboxItem, config: TriageConfig) -> str | None:
     if item.container_kind == "dm" and item.author != config.me:
         return "dm"
     if item.addressed_to_me:
-        return "mention"
+        return item.addressed_reason or "mention"
     if item.container_kind == "thread" and item.container_id in config.tracked_threads:
         return "tracked_thread"
     if _keyword_hit(item.text, config.keywords) is not None:
@@ -97,6 +102,7 @@ def _validate(raw: Any, wanted: set[str]) -> dict[str, tuple[str, str]] | None:
 _FLOOR_WORDS = {
     "dm": "Direct message to you",
     "mention": "Mentions you",
+    "review_comment": "Review comment on your PR",
     "tracked_thread": "New reply in a thread you owe",
     "keyword": "Matches one of your keywords",
 }
@@ -108,7 +114,7 @@ def floor_text(floor: str) -> str:
 
 
 def _fallback(item: InboxItem, floor: str | None) -> tuple[str, str]:
-    if floor in ("dm", "mention"):
+    if floor in ("dm", "mention", "review_comment"):
         return "needs_reply", f"{floor_text(floor)}; no summary, open the link"
     return "unclassified", "labeller output invalid"
 
@@ -137,7 +143,13 @@ def _classify_batch(
             label, reason = _fallback(it, fl)
         else:
             label, reason = _fallback(it, None)
-        results.append(TriageResult(k, label, reason, fl is not None, it.permalink))
+        # A review request, assignment or mention on a code host is a fact, not a judgement.
+        forced = it.source in CODE_HOSTS and it.addressed_to_me and label != "needs_reply"
+        if forced:
+            label = "needs_reply"
+            if valid is None or k not in valid:
+                reason = f"{floor_text(fl or 'mention')}; no summary, open the link"
+        results.append(TriageResult(k, label, reason, fl is not None, it.permalink, forced))
     return results
 
 

@@ -161,6 +161,10 @@ private copy.
 
 ## Jira source
 
+Tool names follow the feed profile: a server registered as `plugin:atlassian:atlassian` gives
+`mcp__plugin_atlassian_atlassian__*`, used from `allowed_tools` (or `adapter_options.tool_prefix`).
+The default is `mcp__atlassian__`.
+
 Same run, same brief, same ledger, watermarks and pings. Only the feed profile (Atlassian
 tool list, see `docs/feeds.md`) and the adapter (`ext/jira_inbox.py`) differ. Private node
 config (names are examples):
@@ -204,7 +208,7 @@ characters), status, status category, priority, due date, sprint and a blocked f
 or an open "is blocked by" link). The snapshot lives in `state_dir/assigned.json`; a failed
 snapshot keeps the previous one and is counted as `assigned_failed`.
 
-## Outlook, Teams and GitHub sources (UNVERIFIED live)
+## Outlook, Teams, GitHub and Azure DevOps sources (UNVERIFIED live)
 
 Built against the published tool lists; each template is headed UNVERIFIED until the tool names
 are confirmed on a node with `claude mcp list` and one probe run. Same run, same briefs, same
@@ -231,12 +235,90 @@ ledger as Slack and Jira.
   display name appears as a whole word. One search per run finds channel mentions of your name
   outside the allowlist; one finds your own messages, which close chat and thread loops.
 
+On GitHub and Azure DevOps, a review request, an assignment, a mention and a review comment are
+facts, not judgements: an item addressed to you is `needs_reply` whatever the labeller says, so it
+opens a loop and [owed replies](owed-replies.md) can file it. Forced this way it does not ping.
+The loop and the brief state keep the pull request or work item title (truncated to 120
+characters); comment text is still never stored.
+
+A message is identified by its own id on these two sources, so a pull request matching two
+filters appears once and two comments in the same second stay two.
+
 ### `source: github` (GitHub MCP server)
 
 - `user_id`: your login. `filters` (or `jql_filters`): `[{id, query}]` in GitHub search syntax,
   without `sort:` or `updated:` (the adapter adds them). Typical:
   `review-requested: is:pr is:open review-requested:@me`, `mentions: mentions:@me is:open`,
   `assigned: is:open assignee:@me`, `my-prs: is:pr is:open author:@me`.
-- Addressed to you = a review requested from you, assigned to you, `@you` in a comment, or
-  failing checks on a PR you opened. Comparisons are made in code from the raw rows.
-- A later comment of yours on the same issue or PR closes the loop.
+- Addressed to you = a review requested from you, assigned to you, `@you` in a comment,
+  failing checks on a PR you opened, or anyone else's comment, review comment or review body
+  on a PR you opened. Comparisons are made in code from the raw rows.
+- That last rule covers automatic reviewers that never mention you. Such an item has the reason
+  `review_comment` (a mention keeps `mention`) and its brief line starts with
+  `Review comment on your PR`. It pings only if `review_comment` is in `urgent_reasons`.
+  A review with an empty body (a bare approval) is not a comment.
+
+  ```yaml
+  adapter_options:
+    own_pr_comments: true            # false turns the rule off
+    ignore_authors: ["noisy[bot]"]   # default: none. `[bot]` is optional. Affects this rule only
+  ```
+
+- The search tool follows the filter's own qualifier: `is:pr` uses `search_pull_requests`,
+  `is:issue` uses `search_issues`, neither runs both (the server scopes each tool to its type).
+- Tool names follow the profile. A plugin or connector registers the server under another name
+  (`claude mcp list` shows `plugin:github:github`, tools are `mcp__plugin_github_github__<tool>`).
+  In the node's profile set `mcp_server` to the listed name and write both tool lists with that
+  prefix, **including `denied_tools`**, or the deny list matches nothing. The adapter takes the
+  prefix from `allowed_tools`; `adapter_options.tool_prefix` overrides it. Only
+  `mcp__[A-Za-z0-9_]+__` is accepted, and the run fails if the allowlist lacks a tool the
+  prompt would name.
+- A later comment, review comment or review of yours on the same issue or PR closes the loop.
+
+Failing checks on a pull request you opened come from its check runs (`pull_request_read`,
+`get_check_runs`), with legacy commit statuses as a fallback. They are seen only when the pull
+request itself has been updated since the last run: a check that fails later without any other
+change is not listed.
+
+### `source: ado` (Azure DevOps MCP server)
+
+For teams whose code lives in Azure DevOps. Server: microsoft/azure-devops-mcp, registered as
+`ado`; profile `templates/ado.yaml`.
+
+```yaml
+source: ado
+user_id: name@example.com                     # your sign-in name (uniqueName)
+workspace_base_url: https://dev.azure.com/example-org   # required: links are built from it
+filters:
+  - {id: reviews, query: reviewer}            # open PRs you review (or reviewer:<project>)
+  - {id: my-prs,  query: created}             # open PRs you opened (or created:<project>)
+  - {id: work,    query: "assigned:Example"}  # work items assigned to you; project required
+feed_profile: /abs/path/ado-profile.yaml      # workdir ABSOLUTE
+output_dir: /abs/path/inbox-ado
+# adapter_options:
+#   own_pr_comments: true                     # as for GitHub
+#   ignore_authors: ["Noisy Service"]         # unique name or display name; default none
+#   user_guid: 00000000-0000-0000-0000-000000000000   # to match @<GUID> mentions on PRs you do not review
+#   page_size: 10                             # open PRs per run of the list
+#   max_pages: 5
+```
+
+- Addressed to you: a PR waiting for your vote (and the comments on it), anyone else's comment on
+  a PR you opened (reason `review_comment`, as for GitHub), a mention of you, or a change by
+  someone else to a work item assigned to you.
+- Mentions are `@<your GUID>` in the comment. The GUID is taken from the reviewer list of PRs you
+  review, or from `user_guid`.
+- Tool names follow the profile, exactly as for GitHub (default prefix `mcp__ado__`). If the
+  server is registered under another name, rewrite both tool lists with its prefix. A server name
+  containing `-` is refused; register it as `ado`.
+- A loop closes on a later comment of yours on the same PR, your vote on someone else's PR, or
+  your own change to the work item. Otherwise it expires as for GitHub.
+
+Limits:
+
+- The pull request lists have no "last updated" date. A review request is dated by the PR's
+  creation or a newer system comment (reviewer added, push, vote). One added without either, or
+  older than the first-run lookback, is not surfaced.
+- A fetch fails, instead of skipping PRs, if there are more than `max_pages x page_size` open ones.
+- Build and policy failures on your PRs are not read.
+- Work items: at most 200 per project; only title, state and who changed it, not comments.

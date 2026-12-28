@@ -285,7 +285,9 @@ def _collect_instance(
             if is_pin(t):
                 continue
             name = t.assigned_to.split(":", 1)[1] or t.assigned_to
-            add("human_assigned", t, f"assigned to {name}", "tasks complete")
+            draft = (t.metadata.get("owed_reply") or {}).get("status")
+            note = f", draft: {draft}" if draft else ""
+            add("human_assigned", t, f"assigned to {name}{note}", "tasks complete")
             continue
         if t.status == TaskStatus.PENDING_APPROVAL:
             add("approval", t, "agent-proposed, waiting for approval", "approve task")
