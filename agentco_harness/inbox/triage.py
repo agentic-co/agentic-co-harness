@@ -67,7 +67,7 @@ def floor_reason(item: InboxItem, config: TriageConfig) -> str | None:
     if item.container_kind == "dm" and item.author != config.me:
         return "dm"
     if item.addressed_to_me:
-        return "mention"
+        return item.addressed_reason or "mention"
     if item.container_kind == "thread" and item.container_id in config.tracked_threads:
         return "tracked_thread"
     if _keyword_hit(item.text, config.keywords) is not None:
@@ -97,6 +97,7 @@ def _validate(raw: Any, wanted: set[str]) -> dict[str, tuple[str, str]] | None:
 _FLOOR_WORDS = {
     "dm": "Direct message to you",
     "mention": "Mentions you",
+    "review_comment": "Review comment on your PR",
     "tracked_thread": "New reply in a thread you owe",
     "keyword": "Matches one of your keywords",
 }
@@ -108,7 +109,7 @@ def floor_text(floor: str) -> str:
 
 
 def _fallback(item: InboxItem, floor: str | None) -> tuple[str, str]:
-    if floor in ("dm", "mention"):
+    if floor in ("dm", "mention", "review_comment"):
         return "needs_reply", f"{floor_text(floor)}; no summary, open the link"
     return "unclassified", "labeller output invalid"
 

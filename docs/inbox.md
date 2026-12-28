@@ -237,6 +237,27 @@ ledger as Slack and Jira.
   without `sort:` or `updated:` (the adapter adds them). Typical:
   `review-requested: is:pr is:open review-requested:@me`, `mentions: mentions:@me is:open`,
   `assigned: is:open assignee:@me`, `my-prs: is:pr is:open author:@me`.
-- Addressed to you = a review requested from you, assigned to you, `@you` in a comment, or
-  failing checks on a PR you opened. Comparisons are made in code from the raw rows.
-- A later comment of yours on the same issue or PR closes the loop.
+- Addressed to you = a review requested from you, assigned to you, `@you` in a comment,
+  failing checks on a PR you opened, or anyone else's comment, review comment or review body
+  on a PR you opened. Comparisons are made in code from the raw rows.
+- That last rule covers automatic reviewers that never mention you. Such an item has the reason
+  `review_comment` (a mention keeps `mention`) and its brief line starts with
+  `Review comment on your PR`. It pings only if `review_comment` is in `urgent_reasons`.
+  A review with an empty body (a bare approval) is not a comment.
+
+  ```yaml
+  adapter_options:
+    own_pr_comments: true            # false turns the rule off
+    ignore_authors: ["noisy[bot]"]   # default: none. `[bot]` is optional. Affects this rule only
+  ```
+
+- The search tool follows the filter's own qualifier: `is:pr` uses `search_pull_requests`,
+  `is:issue` uses `search_issues`, neither runs both (the server scopes each tool to its type).
+- Tool names follow the profile. A plugin or connector registers the server under another name
+  (`claude mcp list` shows `plugin:github:github`, tools are `mcp__plugin_github_github__<tool>`).
+  In the node's profile set `mcp_server` to the listed name and write both tool lists with that
+  prefix, **including `denied_tools`**, or the deny list matches nothing. The adapter takes the
+  prefix from `allowed_tools`; `adapter_options.tool_prefix` overrides it. Only
+  `mcp__[A-Za-z0-9_]+__` is accepted, and the run fails if the allowlist lacks a tool the
+  prompt would name.
+- A later comment, review comment or review of yours on the same issue or PR closes the loop.

@@ -42,7 +42,8 @@ class Env:
         self.tasks = tmp_path / "node" / "tasks.jsonl"
         self.tasks.parent.mkdir(parents=True, exist_ok=True)
         prof = tmp_path / "profile.yaml"
-        shutil.copy(TEMPLATE, prof)
+        src = cfg.get("source")  # code hosts check the profile's tool names
+        shutil.copy(TEMPLATE.with_name(f"{src}.yaml") if src in ("github", "ado") else TEMPLATE, prof)
         raw = {
             "user_id": ME, "allowlist": ["C1", "C2"], "feed_profile": str(prof),
             "output_dir": str(tmp_path / "vault"), "state_dir": str(tmp_path / "state"),
@@ -608,3 +609,36 @@ def test_handler_github_review_request_loop_closes_on_own_comment(tmp_path):
     assert second.status == "ok", second
     assert second.counts["loops_closed"] == 1
     assert SECRET not in e.brief_text()
+
+
+def test_handler_github_review_comment_on_own_pr_opens_a_loop_that_own_reply_closes(tmp_path):
+    e = Env(tmp_path, source="github", filters=GH_FILTERS, allowlist=["ignored"], user_id=GH_ME,
+            workspace_base_url="", adapter_options={"ignore_authors": ["noisy[bot]"]})
+    base = NOW.timestamp()
+    iso = lambda off: datetime.fromtimestamp(base + off, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    url = "https://github.com/octo-org/app/pull/7"
+    pr = {"kind": "item", "repo": "octo-org/app", "number": 7, "is_pr": True, "title": SECRET,
+          "author": GH_ME, "updated": iso(-300), "html_url": url, "assignees": []}
+    bot = {"kind": "comment", "repo": "octo-org/app", "number": 7, "is_pr": True,
+           "comment_type": "review_comment", "author": "some-reviewer", "ts": iso(-299),
+           "text": SECRET, "html_url": url + "#discussion_r11"}
+    e.feed = _gh_rows(pr, bot)
+    first = e.run()
+    assert first.status == "ok", first
+    assert first.counts["needs_reply"] == 1 and first.counts["open_loops"] == 1
+    brief = e.brief_text()
+    assert "Review comment on your PR" in brief and url + "#discussion_r11" in brief
+    assert SECRET not in brief
+
+    reply = {**bot, "author": GH_ME, "ts": iso(1800), "html_url": url + "#discussion_r12"}
+    e.feed = _gh_rows({**pr, "updated": iso(1801)}, reply)
+    second = e.run(now=datetime.fromtimestamp(base + 3600, tz=timezone.utc))
+    assert second.counts["loops_closed"] == 1 and second.counts["open_loops"] == 0
+
+
+def test_handler_reports_a_profile_without_the_adapters_tools(tmp_path):
+    e = Env(tmp_path, source="github", filters=GH_FILTERS, user_id=GH_ME)
+    shutil.copy(TEMPLATE, e.config.feed_profile)  # a chat profile: no GitHub tools
+    res = e.run()
+    assert res.status == "failed" and res.code == "profile" and e.calls == []
+    assert "FEED FAILED" in e.brief_text()

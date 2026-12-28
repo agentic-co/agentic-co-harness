@@ -5,12 +5,16 @@
 # tool names differ. Only read tools are allowed; every write tool known to the server is denied
 # by name. `issue_read` / `pull_request_read` take a `method` argument (get, get_comments,
 # get_status, ...): they are read-only entry points, the adapter prompt names the methods.
+#
+# Registered by a Claude Code plugin, the server is listed as `plugin:github:github` and its tools
+# are `mcp__plugin_github_github__<tool>`: set mcp_server to the listed name and use that prefix in
+# BOTH tool lists. The adapter takes the prefix from allowed_tools.
 name: github-example
 kind: github
 workdir: ~/feeds/github-example       # directory containing the .envrc
 mcp_server: github                    # as shown by `claude mcp list`
 data_class: CONFIDENTIAL
-max_turns: 15
+max_turns: 40   # each PR takes several reads: details, checks, three comment lists
 refresh_hint: "Open a claude session in the workdir and run /mcp to re-authenticate GitHub (or refresh the token in the .envrc)."
 allowed_tools:
   - mcp__github__get_me

@@ -8,6 +8,22 @@ versioning.
 
 ### Added
 
+- GitHub inbox: a comment, review comment or review body by anyone else on a PR you opened is now
+  addressed to you, with the reason `review_comment`, so automatic reviewers surface without
+  mentioning you. `adapter_options.own_pr_comments: false` turns it off; `ignore_authors` skips
+  listed logins. The fetch prompt now asks for review threads and review summaries, and the
+  template's `max_turns` is 40.
+
+### Fixed
+
+- GitHub inbox: a plugin- or connector-registered server works. The tool prefix comes from the
+  profile's `allowed_tools` (or `adapter_options.tool_prefix`) instead of `mcp__github__`.
+- GitHub inbox: filters with `is:pr` now use `search_pull_requests`. `search_issues` adds
+  `is:issue` to the query, so they would have returned nothing. Review comments, which have no id
+  field, are no longer dropped, and their permalinks use the right anchor.
+
+### Added
+
 - Company rituals: `agentic-co ritual gather|check|file|run` and the generic ASOPs `company-standup`,
   `company-standdown` and `company-weekly-retro` (`asops/company-rituals/`). Each node reads only the sources its
   own `extension_settings.ritual` config names and files decisions (with summary and options) and follow-ups as work

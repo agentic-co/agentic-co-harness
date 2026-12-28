@@ -35,11 +35,12 @@ import yaml
 
 from .. import schedules
 from ..feeds import FeedFailure, FeedResult, PreflightFailure, ProfileError, load_profile, preflight, run_feed
+from ..feeds.toolnames import ToolPrefixError
 from .brief import BriefEntry, BriefWriter, VerbatimLeakError
 from .daily import AssignedTracker, DayLog, render_section, write_daily
 from .ledger import OpenLoopLedger
 from .model import InboxItem
-from .triage import TriageConfig, TriageResult, floor_reason, item_key, triage
+from .triage import TriageConfig, TriageResult, floor_reason, floor_text, item_key, triage
 from .urgent import UrgentNotifier, build_notifier, build_urgent_payload
 from .watermark import WatermarkStore
 
@@ -338,12 +339,15 @@ def _entries(
         seen.add(r.item_key)
         it = by_key[r.item_key]
         why = floor_reason(it, tconf) if tconf is not None else None
+        summary = r.reason or r.label
+        if why == "review_comment" and not summary.startswith(floor_text(why)):
+            summary = f"{floor_text(why)}: {summary}"  # so briefs tell it from a mention
         out.append(BriefEntry(
             item_key=r.item_key, label=r.label, reason=r.reason, floor=r.floor,  # type: ignore[arg-type]
             source=it.source, container=it.container_id, container_kind=it.container_kind,
             author=it.author, ts=it.ts, permalink=it.permalink, retention=it.retention,
-            summary=r.reason or r.label, author_name=it.author_name, thread_ts=it.thread_ts,
-            addressed=why in ("dm", "mention"),
+            summary=summary, author_name=it.author_name, thread_ts=it.thread_ts,
+            addressed=why in ("dm", "mention", "review_comment"),
             urgent=r.label == "needs_reply" and why is not None and why in urgent_reasons,
         ))
     return out
@@ -378,6 +382,7 @@ def _adapter_module(source: str) -> Any:
 def build_inbox_adapter(
     config: InboxConfig, feed_run: Callable[[str], Any], wm: WatermarkStore, now: datetime,
     assigned_run: Callable[[str], Any] | None = None,
+    allowed_tools: Sequence[str] | None = None,
 ) -> Any:
     """The adapter for ``config.source``. Only the source-specific kwargs differ."""
     kw: dict[str, Any] = dict(
@@ -391,6 +396,8 @@ def build_inbox_adapter(
     kw.update(config.adapter_options)
     if config.source == "github":
         kw["filters"] = [{"id": i, "query": q} for i, q in config.jql_filters]
+        # The profile's allowlist, never node config, says which tools exist.
+        kw["allowed_tools"] = allowed_tools
     if config.source == "jira":
         kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
         if config.assigned_jql:
@@ -496,7 +503,11 @@ def run_inbox_triage(
             _ps = dataclasses.replace(profile, output_schema=assigned_schema)
             assigned_run = lambda prompt: run_feed(_ps, prompt, do_preflight=False, **_kw)  # noqa: E731
     if adapter is None:
-        adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run)
+        try:
+            adapter = build_inbox_adapter(config, feed_run, wm, now, assigned_run,
+                                          allowed_tools=profile.allowed_tools)
+        except ToolPrefixError as e:
+            return fail("profile", f"FEED FAILED: {str(e)[:200]}")
     ledger = OpenLoopLedger(state, clock=lambda: now)
 
     start = clock()

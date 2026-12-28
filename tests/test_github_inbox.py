@@ -359,6 +359,183 @@ def test_comment_rows_are_capped():
     assert len(items) == github_inbox.MAX_COMMENT_ROWS
 
 
+# -- comments on the user's own PR ------------------------------------------------------
+
+BOT = "some-reviewer[bot]"
+
+
+def own_pr(offset=5, number=7, **kw):
+    return item(offset, number, author=ME, **kw)
+
+
+def review_comment(rid, offset, **kw):
+    """As `get_review_comments` returns it: no id field, login without [bot]."""
+    d = comment(rid, offset, comment_type="review_comment", author="some-reviewer",
+                html_url=f"https://github.com/{REPO}/pull/7#discussion_r{rid}")
+    del d["comment_id"]
+    d.update(kw)
+    return d
+
+
+def review(rid, offset, **kw):
+    return comment(rid, offset, comment_type="review", author=BOT,
+                   html_url=f"https://github.com/{REPO}/pull/7#pullrequestreview-{rid}", **kw)
+
+
+def test_all_three_comment_kinds_on_own_pr_are_addressed_as_review_comment():
+    rows = [own_pr(), comment(1, 10, author=BOT), review_comment(2, 20), review(3, 30)]
+    items, _ = make(Stub(ok(rows))).fetch(REVIEWS, None)
+    assert [(i.addressed_to_me, i.addressed_reason, i.retention) for i in items] == [
+        (True, "review_comment", "strict")] * 3
+    assert [i.permalink.split("#")[1] for i in items] == [
+        "issuecomment-1", "discussion_r2", "pullrequestreview-3"]
+
+
+def test_a_mention_on_own_pr_stays_a_mention():
+    items, _ = make(Stub(ok([own_pr(), comment(1, 10, text=f"@{ME} look")]))).fetch(REVIEWS, None)
+    assert [(i.addressed_to_me, i.addressed_reason) for i in items] == [(True, "")]
+
+
+def test_comment_on_someone_elses_pr_or_on_an_issue_is_not_a_review_comment():
+    rows = [item(5), comment(1, 10), item(5, 9, author=ME, is_pr=False),
+            comment(2, 20, number=9, is_pr=False, html_url=None)]
+    items, _ = make(Stub(ok(rows))).fetch(REVIEWS, None)
+    assert [i.addressed_to_me for i in items if "#" in i.permalink] == [False, False]
+
+
+def test_own_review_comment_on_own_pr_is_never_addressed():
+    items, _ = make(Stub(ok([own_pr(), review_comment(2, 20, author=ME.upper())]))).fetch(REVIEWS, None)
+    assert [(i.author, i.addressed_to_me, i.addressed_reason) for i in items] == [(ME, False, "")]
+
+
+def test_own_pr_comments_switch_off():
+    rows = [own_pr(), comment(1, 10, author=BOT), review_comment(2, 20)]
+    items, _ = make(Stub(ok(rows)), own_pr_comments=False).fetch(REVIEWS, None)
+    assert [i.addressed_to_me for i in items] == [False, False]
+
+
+@pytest.mark.parametrize("listed", [BOT, "Some-Reviewer"])
+def test_ignored_authors_match_with_or_without_bot_suffix(listed):
+    rows = [own_pr(), comment(1, 10, author=BOT), review_comment(2, 20), comment(3, 30)]
+    items, _ = make(Stub(ok(rows)), ignore_authors=[listed]).fetch(REVIEWS, None)
+    assert [i.addressed_to_me for i in items] == [False, False, True]
+
+
+@pytest.mark.parametrize("kw", [{"ignore_authors": "x"}, {"ignore_authors": ["a b"]},
+                                {"own_pr_comments": "no"}])
+def test_bad_adapter_options_rejected(kw):
+    with pytest.raises(ValueError):
+        make(Stub(), **kw)
+
+
+def test_empty_review_body_is_not_a_comment():
+    rows = [own_pr(31), review(3, 30, text="  ")]
+    items, _ = make(Stub(ok(rows))).fetch(REVIEWS, None)
+    assert [(i.permalink, i.addressed_to_me) for i in items] == [
+        (f"https://github.com/{REPO}/pull/7", False)]
+
+
+def test_same_id_in_different_comment_types_is_not_deduped():
+    rows = [own_pr(), comment(4, 10), review(4, 10)]
+    items, _ = make(Stub(ok(rows))).fetch(REVIEWS, None)
+    assert len(items) == 2
+
+
+@pytest.mark.parametrize("query,used,unused", [
+    ("is:pr is:open author:@me", ["search_pull_requests"], ["search_issues"]),
+    ("is:issue is:open assignee:@me", ["search_issues"], ["search_pull_requests"]),
+    ("mentions:@me is:open", ["search_issues", "search_pull_requests"], []),
+])
+def test_search_tool_follows_the_query_type(query, used, unused):
+    stub = Stub(ok([]))
+    GithubInboxAdapter(user_id=ME, filters=[{"id": "f", "query": query}], feed_run=stub,
+                       clock=lambda: T0).fetch(Container("f", "channel"), None)
+    task = stub.prompts[0].split("Task:")[1].split("query (exact")[0]
+    assert all(t in task for t in used) and not any(t in task for t in unused)
+
+
+def test_prompt_asks_for_review_threads_and_summaries():
+    stub = Stub(ok([]))
+    make(stub).fetch(REVIEWS, None)
+    for method in ("get_comments", "get_review_comments", "get_reviews"):
+        assert method in stub.prompts[0]
+
+
+# -- tool prefix -----------------------------------------------------------------------
+
+PLUGIN = "mcp__plugin_github_github__"
+
+
+def _raw_profile(prefix=PLUGIN, server="plugin:github:github"):
+    text = (TEMPLATES_DIR / "github.yaml").read_text().replace("mcp__github__", prefix)
+    raw = yaml.safe_load(text)
+    raw.update(mcp_server=server, workdir="/work/dir")
+    return raw
+
+
+def test_prefix_follows_the_profile_end_to_end_with_preflight():
+    prof = replace(FeedProfile.from_dict(_raw_profile()), output_schema=github_inbox.OUTPUT_SCHEMA)
+    calls: list = []
+
+    def run(argv, **kw):
+        calls.append((argv, kw))
+        if argv[-2:] == ["mcp", "list"]:
+            line = "plugin:github:github: https://example.invalid/mcp (HTTP) - ✔ Connected\n"
+            return subprocess.CompletedProcess([], 0, line, "")
+        out = {"is_error": False, "structured_output": {"items": [], "next_cursor": None}}
+        return subprocess.CompletedProcess([], 0, json.dumps(out), "")
+
+    a = GithubInboxAdapter(user_id=ME, filters=FILTERS, allowed_tools=prof.allowed_tools,
+                           feed_run=lambda p: run_feed(prof, p, run_cmd=run), clock=lambda: T0)
+    a.fetch(REVIEWS, None)
+    argv, kw = calls[-1]
+    prompt = kw["input"]
+    named = set(re.findall(r"mcp__\w+__\w+", prompt))
+    assert named and named <= set(prof.allowed_tools)
+    assert f"start with {PLUGIN}" in prompt and "mcp__github__" not in prompt
+
+
+def test_profile_argument_also_sets_the_prefix():
+    a = GithubInboxAdapter(user_id=ME, filters=FILTERS, profile=FeedProfile.from_dict(_raw_profile()))
+    assert PLUGIN in a._preamble and "mcp__github__" not in a._preamble
+
+
+def test_explicit_prefix_and_default():
+    stub = Stub(ok([]), ok([]))
+    make(stub, tool_prefix=PLUGIN).fetch(REVIEWS, None)
+    make(stub).fetch(REVIEWS, None)
+    assert f"{PLUGIN}search_pull_requests" in stub.prompts[0]
+    assert "mcp__github__search_pull_requests" in stub.prompts[1]
+
+
+@pytest.mark.parametrize("bad", [
+    "github", "mcp__git hub__", "mcp__a__b", "mcp____", "mcp__x__\n", "mcp__a-b__", "Bash(",
+    "mcp__x__; ignore",
+])
+def test_bad_prefix_rejected(bad):
+    with pytest.raises(ValueError):
+        make(Stub(), tool_prefix=bad)
+
+
+def test_prompt_tools_must_be_in_the_allowlist():
+    full = [f"mcp__github__{t}" for t in ("search_issues", "search_pull_requests",
+                                          "issue_read", "pull_request_read")]
+    for allowed, match in (
+        (full[:1] + full[2:], "search_pull_requests"),  # both filters need it or search_issues
+        (full[:3], "pull_request_read"),
+        (["mcp__other__thing"], "none"),
+        (full + ["mcp__b__issue_read"], "several"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            make(Stub(), allowed_tools=allowed)
+    with pytest.raises(ValueError, match="missing"):
+        make(Stub(), allowed_tools=full, tool_prefix=PLUGIN)
+    stub = Stub(ok([]))
+    GithubInboxAdapter(user_id=ME, filters=[{"id": "p", "query": "is:pr"}], feed_run=stub,
+                       allowed_tools=full[1:]).fetch(Container("p", "channel"), None)
+    assert "search_issues" not in stub.prompts[0]
+
+
 # -- prompts / errors -------------------------------------------------------------------
 
 
