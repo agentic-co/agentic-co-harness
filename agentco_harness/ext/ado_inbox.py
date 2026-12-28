@@ -63,6 +63,7 @@ from urllib.parse import quote, urlsplit
 from ..feeds import FeedFailure, FeedProfile, FeedResult, run_feed
 from ..feeds.toolnames import require_allowed, resolve_tool_prefix
 from ..inbox import Container, InboxItem, WatermarkStore, register_inbox_adapter
+from ..inbox.codehost import facts
 from .github_inbox import REVIEW_REASON, _actor_key
 from .jira_inbox import _EPOCH_RE, _FILTER_ID_RE, _num, to_epoch
 
@@ -443,6 +444,7 @@ class AdoInboxAdapter:
         out: list[InboxItem] = []
         said: dict[tuple, list[Decimal]] = {}
         activity: dict[tuple, str] = {}
+        titles = {self._ref(r): r.get("title") for r in pr_rows}
         for r in comments:
             ref = self._ref(r)
             pr = prs.get(ref)
@@ -458,7 +460,7 @@ class AdoInboxAdapter:
                 # Your own vote on someone else's PR answers it; your own pushes do not.
                 if pr is None or pr.mine or not pr.vote:
                     continue
-            it = self._comment(r, fid, kind, ts, pr, guid)
+            it = self._comment(r, fid, kind, ts, pr, guid, titles.get(ref))
             if it is not None:
                 out.append(it)
                 if not system and _num(ts) > eff:
@@ -499,10 +501,13 @@ class AdoInboxAdapter:
             author="Azure DevOps", ts=ts, addressed_to_me=True,
             permalink=pr_link(self._base_url, project, repo, pr_id),
             text=str(r.get("title") or ""),
+            code=facts(repo=f"{project}/{repo}", number=pr_id, kind="pr", reason="review_request",
+                       who=_person(r.get("created_by")), title=r.get("title")),
         )
 
     def _comment(
-        self, r: Mapping[str, Any], fid: str, kind: str, ts: str, pr: _Pr | None, guid: str
+        self, r: Mapping[str, Any], fid: str, kind: str, ts: str, pr: _Pr | None, guid: str,
+        title: Any = "",
     ) -> InboxItem | None:
         project, repo, pr_id = _name(r.get("project")), _name(r.get("repo")), _id(r.get("pr_id"))
         tid, cid = _id(r.get("thread_id")), _id(r.get("comment_id"))
@@ -519,6 +524,7 @@ class AdoInboxAdapter:
             and not names & self._ignored
         )
         addressed = not is_me and (mentioned or on_mine or (pr is not None and pr.pending))
+        why = "" if not addressed else "mention" if mentioned else REVIEW_REASON if on_mine else "review_request"
         return self._item(
             fid, kind, f"{project}/{repo}!{pr_id}:{tid}.{cid}",
             author=self._user_id if is_me else (unique or display),
@@ -527,6 +533,8 @@ class AdoInboxAdapter:
             addressed_reason=REVIEW_REASON if addressed and on_mine and not mentioned else "",
             permalink=pr_link(self._base_url, project, repo, pr_id, tid),
             text=text,
+            code=facts(repo=f"{project}/{repo}", number=pr_id, kind="pr", reason=why,
+                       who=display or unique, title=title),
         )
 
     def _work_item(self, r: Mapping[str, Any], fid: str, kind: str) -> InboxItem | None:
@@ -542,6 +550,8 @@ class AdoInboxAdapter:
             ts=ts, addressed_to_me=addressed,
             permalink=work_item_link(self._base_url, project, wid),
             text=str(r.get("title") or ""),
+            code=facts(repo=project, number=wid, kind="workitem", reason="assigned" if addressed else "",
+                       who=_person(r.get("changed_by")), title=r.get("title")),
         )
 
     def _call(self, prompt: str) -> dict:

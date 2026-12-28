@@ -59,6 +59,7 @@ class InboxItem:
         author_name: str = "",
         thread_ts: str = "",
         addressed_reason: str = "",
+        code: dict[str, Any] | None = None,
     ) -> None:
         for name, value in (
             ("source", source),
@@ -76,10 +77,17 @@ class InboxItem:
             object.__setattr__(self, name, value)
         # Deliberately outside dataclass fields; see module docstring.
         object.__setattr__(self, "_text", text)
+        object.__setattr__(self, "_code", code)
 
     @property
     def text(self) -> str:
         return self._text  # type: ignore[attr-defined]
+
+    @property
+    def code(self) -> dict[str, Any] | None:
+        """Code-host facts (``inbox.codehost``), or None. Holds a title, so it is kept out of
+        ``repr`` and ``to_record()`` like the text."""
+        return self._code  # type: ignore[attr-defined]
 
     def to_record(self) -> dict[str, Any]:
         """Serializable metadata only. Never contains message text."""

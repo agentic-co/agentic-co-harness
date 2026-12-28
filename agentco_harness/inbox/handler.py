@@ -348,7 +348,8 @@ def _entries(
             author=it.author, ts=it.ts, permalink=it.permalink, retention=it.retention,
             summary=summary, author_name=it.author_name, thread_ts=it.thread_ts,
             addressed=why in ("dm", "mention", "review_comment"),
-            urgent=r.label == "needs_reply" and why is not None and why in urgent_reasons,
+            urgent=r.label == "needs_reply" and not r.forced and why is not None and why in urgent_reasons,
+            code=it.code,
         ))
     return out
 

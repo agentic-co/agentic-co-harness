@@ -88,7 +88,13 @@ behind it fails visibly (a new step for a person waits for that person).
 |---|---|
 | slack | yes, conversations on the inbox allowlist only |
 | jira | yes: title, status, description, comments, linked keys |
-| github, outlook, teams | not yet. Items are filed and closed; a draft request says it is not implemented. |
+| github | yes: description, comments, review comments and reviews of the pull request or issue |
+| ado (UNVERIFIED live) | yes: comment threads of a pull request; description of a work item |
+| outlook, teams | not yet. Items are filed and closed; a draft request says it is not implemented. |
+
+Code-host items are titled `owner/repo#N: title` (`project/repo!N: title` for an Azure DevOps pull
+request) and carry the link, repository, number, why it is yours, who asked and a short summary of
+what is asked. Tool names follow the feed profile's `allowed_tools`, as in the inbox triage.
 
 To add one, subclass `OwedSource` (`agentco_harness/owed_sources.py`): `thread_id(ref)` and
 `fetch_context(ref, inbox_config, open_feed)`, then `register_owed_source(name, factory)`.

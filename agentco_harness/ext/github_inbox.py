@@ -86,6 +86,7 @@ from ..inbox import (
     WatermarkStore,
     register_inbox_adapter,
 )
+from ..inbox.codehost import facts
 from .jira_inbox import _EPOCH_RE, _FILTER_ID_RE, _num, to_epoch
 
 SOURCE = "github"
@@ -484,8 +485,11 @@ class GithubInboxAdapter:
         newest_comment: dict[tuple, Decimal] = {}
         involved: dict[tuple, bool] = {}
         mine: set[tuple] = set()  # PRs the user opened
+        about: dict[tuple, dict] = {}  # title and why the user is involved, from the item row
         for r in parsed:
             ref = self._ref(r)
+            if r.get("kind") == "item":
+                about[ref] = {"title": r.get("title"), "why": self._involvement(r)}
             if r.get("kind") == "item" and r.get("is_pr") is True and self._own(r.get("author")):
                 mine.add(ref)
             if r.get("kind") == "comment" and not _empty_review(r):
@@ -512,7 +516,8 @@ class GithubInboxAdapter:
                     and not self._failing_own(r)
                 ):
                     continue
-            it = self.map_row(r, fid, kind, involved=involved.get(ref, False), own_pr=ref in mine)
+            it = self.map_row(r, fid, kind, involved=involved.get(ref, False), own_pr=ref in mine,
+                              about=about.get(ref))
             if it is not None:
                 out.append(it)
         return out
@@ -528,9 +533,14 @@ class GithubInboxAdapter:
             and self._own(row.get("author"))
         )
 
+    def _involvement(self, row: Mapping[str, Any]) -> str:
+        if row.get("is_pr") is True and _ci_in(self._user_id, _logins(row.get("requested_reviewers"))):
+            return "review_request"
+        return "assigned" if _ci_in(self._user_id, _logins(row.get("assignees"))) else ""
+
     def map_row(
         self, row: dict, fid: str, kind: str = "channel", involved: bool = False,
-        own_pr: bool = False,
+        own_pr: bool = False, about: Mapping[str, Any] | None = None,
     ) -> InboxItem | None:
         """One raw model row -> InboxItem, with every judgement made here."""
         rkind = row.get("kind")
@@ -544,7 +554,8 @@ class GithubInboxAdapter:
             return None
         author_raw = row.get("author")
         login = author_raw if isinstance(author_raw, str) and _ACTOR_RE.match(author_raw) else ""
-        reason = ""
+        reason = why = who = ""
+        about = about or {}
         if rkind == "comment":
             cref = comment_ref(row)
             if cref is None or _empty_review(row):
@@ -560,6 +571,9 @@ class GithubInboxAdapter:
             addressed = (mentioned or involved or on_mine) and not is_me
             if addressed and on_mine and not mentioned:
                 reason = REVIEW_REASON
+            if addressed:
+                why = "mention" if mentioned else REVIEW_REASON if on_mine else about.get("why") or "mention"
+            who, heading = login, about.get("title")
             author = self._user_id if is_me else login
             name = "" if is_me else login
             link = self._link(row, repo, number, is_pr, _ANCHORS[ctype] + cid)
@@ -573,6 +587,8 @@ class GithubInboxAdapter:
             addressed = involves_user(assignees, reviewers, self._user_id) or failing
             text = f"checks failing: {title}" if failing else title
             author, name = "GitHub", ""
+            why = "checks_failing" if failing else self._involvement(row)
+            who, heading = "checks" if failing else login, title
             link = self._link(row, repo, number, is_pr, None)
         item = InboxItem(
             author_name=name[:80],
@@ -586,6 +602,8 @@ class GithubInboxAdapter:
             addressed_reason=reason,
             retention="strict" if addressed else "standard",
             text=text,
+            code=facts(repo=repo, number=number, kind="pr" if is_pr else "issue", reason=why,
+                       who=who, title=heading),
         )
         self._keys[id(item)] = dedupe_key(repo, number, cid, ts)
         return item

@@ -38,6 +38,7 @@ import click
 from .beads import Task, TaskStatus
 from .filelock import lock_exclusive, unlock
 from .inbox.brief import shares_verbatim_span
+from .inbox.codehost import REASONS
 from .inbox.daily import AssignedTracker
 from .inbox.handler import InboxConfig, load_inbox_config
 from .inbox.ledger import OpenLoopLedger
@@ -191,7 +192,8 @@ def collect(config) -> dict:
             c["loops"].append({"key": loop_key, "first_seen": v.get("first_seen", ""),
                                "who": v.get("author_name") or v.get("author") or "unknown",
                                "summary": v.get("summary", ""), "urgent": bool(v.get("urgent")),
-                               "permalink": v.get("permalink", "")})
+                               "permalink": v.get("permalink", ""), "item_ts": v.get("item_ts", ""),
+                               "code": v.get("code")})
 
         if inbox.assigned_jql:
             snap = AssignedTracker(inbox.state_path).path
@@ -256,8 +258,45 @@ def save_meta(beads, task: Task, meta: dict) -> None:
     beads.update(task.id, description=_render(meta), metadata={**(task.metadata or {}), META: meta})
 
 
+def _when(loop: dict) -> float:
+    try:
+        return float(loop.get("item_ts") or 0)
+    except ValueError:
+        return 0.0
+
+
+def _describe_code(c: dict) -> tuple[str, str, str]:
+    """(title, body, first_seen) for a pull request, issue or work item on a code host."""
+    loops = sorted((x for x in c["loops"] if x.get("code")), key=_when)
+    latest = loops[-1]
+    code = latest["code"]
+    title = next((x["code"]["title"] for x in reversed(loops) if x["code"].get("title")), "")
+    what = {"pr": "PR", "issue": "Issue", "workitem": "Work item"}[code["kind"]]
+    mark = "!" if c["source"] == "ado" and code["kind"] == "pr" else "#"
+    name = f"{code['repo']}{mark}{code['number']}"
+    who = latest["code"].get("who") or latest["who"]
+    lines = [
+        f"{what}: {latest['permalink'].split('#')[0].split('?')[0]}",
+        f"Repository: {code['repo']}  {what} {mark}{code['number']}: {title or '(no title)'}",
+        f"Why: {REASONS.get(code.get('reason'), 'addressed to you')}",
+        f"From: {who}",
+        f"Asked: {_line(latest['summary'], 280)}",
+    ]
+    lines += _waiting_lines(loops)
+    first = min(x["first_seen"] for x in c["loops"])
+    lines.append(f"Waiting since {first[:16]} UTC. Source: {c['source']}.")
+    return _line(f"{name}: {title}" if title else name, 160), "\n".join(lines), first
+
+
+def _waiting_lines(loops: list[dict]) -> list[str]:
+    return [f"Waiting on you: {x['code'].get('who') or x['who']}: {_line(x['summary'], 280)} {x['permalink']}".rstrip()
+            for x in loops[-10:]]
+
+
 def _describe(c: dict) -> tuple[str, str, str]:
     """(title, body, first_seen) for a new item."""
+    if any(x.get("code") for x in c["loops"]):
+        return _describe_code(c)
     loops = sorted(c["loops"], key=lambda x: x["first_seen"])
     a = c["assigned"]
     lines = []

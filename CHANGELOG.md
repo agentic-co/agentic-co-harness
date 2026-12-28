@@ -8,6 +8,9 @@ versioning.
 
 ### Added
 
+- Owed replies cover GitHub and Azure DevOps: review requests, mentions, assignments, review
+  comments and failing checks on your pull request become owed work items (link, repository,
+  number, title, why, who asked, what is asked), with a context fetcher for drafts.
 - Azure DevOps inbox source (`source: ado`, `ext/ado_inbox.py`): pull requests you review, comment
   threads on pull requests you opened, and work items assigned to you, read through the feeds
   runner. `templates/ado.yaml` is filled from the public source of microsoft/azure-devops-mcp

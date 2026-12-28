@@ -50,6 +50,7 @@ class BriefEntry:
     thread_ts: str = ""
     addressed: bool = False  # a DM or an explicit mention of the user
     urgent: bool = False
+    code: dict | None = None  # code-host facts (inbox.codehost)
 
     @property
     def who(self) -> str:

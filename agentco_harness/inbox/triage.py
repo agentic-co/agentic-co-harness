@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
 from ..egress import check_egress
+from .codehost import CODE_HOSTS
 from .model import InboxItem
 
 LABELS = ("needs_reply", "fyi", "knowledge", "noise", "unclassified")
@@ -48,6 +49,8 @@ class TriageResult:
     reason: str
     floor: bool
     permalink: str = field(default="", compare=False)
+    #: needs_reply because the source says so (a review request), not the labeller: owed, not urgent.
+    forced: bool = field(default=False, compare=False)
 
 
 def item_key(item: InboxItem) -> str:
@@ -138,7 +141,13 @@ def _classify_batch(
             label, reason = _fallback(it, fl)
         else:
             label, reason = _fallback(it, None)
-        results.append(TriageResult(k, label, reason, fl is not None, it.permalink))
+        # A review request, assignment or mention on a code host is a fact, not a judgement.
+        forced = it.source in CODE_HOSTS and it.addressed_to_me and label != "needs_reply"
+        if forced:
+            label = "needs_reply"
+            if valid is None or k not in valid:
+                reason = f"{floor_text(fl or 'mention')}; no summary, open the link"
+        results.append(TriageResult(k, label, reason, fl is not None, it.permalink, forced))
     return results
 
 

@@ -231,6 +231,12 @@ ledger as Slack and Jira.
   display name appears as a whole word. One search per run finds channel mentions of your name
   outside the allowlist; one finds your own messages, which close chat and thread loops.
 
+On GitHub and Azure DevOps, a review request, an assignment, a mention and a review comment are
+facts, not judgements: an item addressed to you is `needs_reply` whatever the labeller says, so it
+opens a loop and [owed replies](owed-replies.md) can file it. Forced this way it does not ping.
+The loop and the brief state keep the pull request or work item title (truncated to 120
+characters); comment text is still never stored.
+
 ### `source: github` (GitHub MCP server)
 
 - `user_id`: your login. `filters` (or `jql_filters`): `[{id, query}]` in GitHub search syntax,

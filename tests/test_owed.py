@@ -377,7 +377,7 @@ def test_thread_ids_and_unsupported_sources():
     assert get_owed_source("github").thread_id(
         ItemRef("github", permalink="https://x.example/a/b/pull/3#note")) == "https://x.example/a/b/pull/3"
     assert get_owed_source("outlook").thread_id(ItemRef("outlook", "Inbox", "conv-9", "1")) == "conv-9"
-    for name in ("github", "outlook", "teams", "unknown"):
+    for name in ("outlook", "teams", "unknown"):
         with pytest.raises(NotImplementedError):
             get_owed_source(name).fetch_context(ItemRef(name), None, None)
 

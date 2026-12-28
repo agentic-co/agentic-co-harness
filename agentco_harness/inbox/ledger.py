@@ -127,6 +127,8 @@ class OpenLoopLedger:
             "permalink": entry.permalink,
             "summary": entry.summary,
         }
+        if entry.code:
+            items[entry.item_key]["code"] = entry.code
         self._save(items)
         return True
 
