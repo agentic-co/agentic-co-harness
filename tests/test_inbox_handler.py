@@ -42,8 +42,8 @@ class Env:
         self.tasks = tmp_path / "node" / "tasks.jsonl"
         self.tasks.parent.mkdir(parents=True, exist_ok=True)
         prof = tmp_path / "profile.yaml"
-        src = cfg.get("source")  # code hosts check the profile's tool names
-        shutil.copy(TEMPLATE.with_name(f"{src}.yaml") if src in ("github", "ado") else TEMPLATE, prof)
+        src = cfg.get("source")  # these check the profile's tool names
+        shutil.copy(TEMPLATE.with_name(f"{src}.yaml") if src in ("github", "ado", "jira") else TEMPLATE, prof)
         raw = {
             "user_id": ME, "allowlist": ["C1", "C2"], "feed_profile": str(prof),
             "output_dir": str(tmp_path / "vault"), "state_dir": str(tmp_path / "state"),

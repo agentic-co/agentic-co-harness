@@ -44,7 +44,8 @@ def profile(prefix=PLUGIN, leaves=("search_issues", "search_pull_requests", "iss
     return FeedProfile.from_dict({
         "name": "github-example", "kind": "github", "workdir": "/tmp", "mcp_server": "plugin:github:github",
         "data_class": "CONFIDENTIAL", "allowed_tools": [prefix + leaf for leaf in leaves],
-        "denied_tools": [prefix + "create_issue"], "refresh_hint": "x", "output_schema": {"type": "object"}})
+        "denied_tools": [prefix + "create_issue"], "refresh_hint": "x", "output_schema": {"type": "object"},
+        "write_allowed_ack": {prefix + leaf: "read-only" for leaf in leaves if "Comment" in leaf}})
 
 
 class Inbox:
@@ -207,3 +208,44 @@ def test_ado_thread_status_is_counted():
     got = a._threads({"project": "Widgets", "repo": "api", "pr_id": 12, "threads": [
         {"thread_id": 1, "status": "active"}, {"thread_id": 2, "status": 2}, {"thread_id": 3, "status": None}]})
     assert (got["open"], got["resolved"]) == (1, 1) and got["closed"][0].endswith("discussionId=2")
+
+
+JIRA_LEAVES = ("searchJiraIssuesUsingJql", "listJiraIssueComments", "getAccessibleAtlassianResources",
+               "getJiraIssue")
+JIRA_PLUGIN = "mcp__plugin_atlassian_atlassian__"
+
+
+@pytest.mark.parametrize("prefix", [None, JIRA_PLUGIN])
+def test_the_jira_adapter_uses_the_profiles_tool_prefix(prefix):
+    from agentco_harness.ext.jira_inbox import JiraInboxAdapter
+    from agentco_harness.inbox import Container
+
+    seen = []
+
+    def feed(prompt):
+        seen.append(prompt)
+        return FeedResult({"items": [], "next_cursor": None, "issues": []})
+
+    a = JiraInboxAdapter(user_id="u1", filters=[{"id": "mine", "jql": "assignee = currentUser()"}],
+                         feed_run=feed, assigned_run=feed, assigned_jql="assignee = currentUser()",
+                         allowed_tools=[prefix + leaf for leaf in JIRA_LEAVES] if prefix else None)
+    a.fetch(Container("mine", "channel"), None)
+    a.fetch_assigned()
+    want = prefix or "mcp__atlassian__"
+    for prompt in seen:
+        assert want + "searchJiraIssuesUsingJql" in prompt
+        assert prefix is None or "mcp__atlassian__" not in prompt
+
+
+def test_a_jira_profile_without_the_tools_is_refused():
+    from agentco_harness.ext.jira_inbox import JiraInboxAdapter
+    from agentco_harness.feeds.toolnames import ToolPrefixError
+
+    with pytest.raises(ToolPrefixError):
+        JiraInboxAdapter(user_id="u1", feed_run=lambda p: None, allowed_tools=["mcp__x__other"])
+
+
+def test_the_jira_fetcher_uses_the_profiles_tool_prefix(monkeypatch):
+    prof = profile(JIRA_PLUGIN, JIRA_LEAVES)
+    _ctx, seen = _fetch("jira", "https://acme.example/browse/PROJ-1", monkeypatch, prof)
+    assert JIRA_PLUGIN + "getJiraIssue" in seen[0] and "mcp__atlassian__" not in seen[0]

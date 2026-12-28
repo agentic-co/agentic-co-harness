@@ -5,6 +5,10 @@
 # gateways (they run arbitrary named operations, so they cannot be reasoned about as read-only).
 # The server has no "list projects" tool; project listing is only reachable through the
 # executeRead gateway, which stays denied.
+#
+# Registered by a plugin or a connector (e.g. `plugin:atlassian:atlassian`), the tools are
+# `mcp__plugin_atlassian_atlassian__<tool>`: set mcp_server to the listed name and use that
+# prefix in BOTH tool lists and in write_allowed_ack. The adapter takes it from allowed_tools.
 name: jira-example
 kind: jira
 workdir: ~/feeds/jira-example         # directory containing the .envrc

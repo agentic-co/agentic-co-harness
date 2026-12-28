@@ -161,6 +161,10 @@ private copy.
 
 ## Jira source
 
+Tool names follow the feed profile: a server registered as `plugin:atlassian:atlassian` gives
+`mcp__plugin_atlassian_atlassian__*`, used from `allowed_tools` (or `adapter_options.tool_prefix`).
+The default is `mcp__atlassian__`.
+
 Same run, same brief, same ledger, watermarks and pings. Only the feed profile (Atlassian
 tool list, see `docs/feeds.md`) and the adapter (`ext/jira_inbox.py`) differ. Private node
 config (names are examples):

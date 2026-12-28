@@ -402,6 +402,7 @@ def build_inbox_adapter(
         # The profile's allowlist, never node config, says which tools exist.
         kw["allowed_tools"] = allowed_tools
     if config.source == "jira":
+        kw["allowed_tools"] = allowed_tools
         kw["filters"] = [{"id": i, "jql": q} for i, q in config.jql_filters]
         if config.assigned_jql:
             kw["assigned_jql"] = config.assigned_jql

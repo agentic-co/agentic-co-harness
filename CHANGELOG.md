@@ -11,6 +11,8 @@ versioning.
 - One owed item per pull request: a later run updates it, with the open review comments and the
   count of open and resolved threads. Fixes: a pull request matching two inbox filters appeared
   twice, and two comments in the same second were collapsed into one.
+- Jira inbox and owed context fetcher: a plugin- or connector-registered server works; the tool
+  prefix comes from the feed profile.
 - Owed replies cover GitHub and Azure DevOps: review requests, mentions, assignments, review
   comments and failing checks on your pull request become owed work items (link, repository,
   number, title, why, who asked, what is asked), with a context fetcher for drafts.
