@@ -3761,6 +3761,7 @@ def work_list(ctx, show_all, as_json):
             continue
         info = info_of(t)
         rows.append({"id": t.id, "title": t.title, "kind": kind_of(t), "status": t.status.value,
+                     **_work_answers(t.metadata or {}),
                      "assignee": human_name(t), "hubItem": info.get("item_id"),
                      "synced": bool(info.get("item_id")), "error": info.get("error"),
                      "snoozedUntil": (t.metadata or {}).get("snoozed_until"),
@@ -3774,7 +3775,132 @@ def work_list(ctx, show_all, as_json):
         hub = f"hub {r['hubItem']}" if r["hubItem"] else "local only"
         err = f"  ! {r['error']}" if r["error"] else ""
         draft = f"  [draft: {r['draft']}]" if r["draft"] else ""
-        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}  ({hub}){draft}{err}")
+        said = f"  [answered {r['answeredAt'][:16]}]" if r["answeredAt"] else ""
+        failed = f"  ! pickup bead {r['pickup']['bead']} failed" if (r["pickup"] or {}).get("failed") else ""
+        click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}"
+                   f"  ({hub}){said}{draft}{err}{failed}")
+
+
+def _work_answers(meta: dict) -> dict:
+    return {"answers": meta.get("work_answers") or [], "answeredAt": meta.get("answered_at"),
+            "pickup": meta.get("work_pickup")}
+
+
+def _work_hub(config, ref, verb):
+    """One direct hub call for `ref`; a refusal or a dead hub is one line, never a traceback."""
+    from .hub_client import HubRefusal, HubUnreachable, client_from_config
+    try:
+        client = client_from_config(config)
+        if client is None:
+            raise click.ClickException("no plane configured — set hub.url in config.yaml")
+        return verb(client)
+    except (HubRefusal, HubUnreachable) as e:
+        raise click.ClickException(f"the hub did not take {ref}: {e}")
+
+
+@work.command("answer")
+@click.argument("ref")
+@click.argument("text")
+@click.option("--option", default=None, help="The label of one of a decision's options.")
+@click.pass_context
+def work_answer(ctx, ref, text, option):
+    """Answer an open work item. It stays open."""
+    from datetime import datetime, timezone
+
+    from .hub_sync import human_name, info_of, note_answers
+    if not text.strip() or len(text) > 2000:
+        raise click.ClickException("the answer must be 1 to 2000 characters")
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    try:
+        task = _work_bead(beads, ref)
+    except click.ClickException:
+        if not config.hub.url:
+            raise
+        _work_hub(config, ref, lambda c: c.answer(ref, text, option=option))
+        click.echo(f"answered at the hub: {ref}")
+        return
+    name = human_name(task)
+    if not name:
+        raise click.ClickException(f"{task.id} is not a person's work item")
+    if task.status.value in ("done", "skipped", "cancelled", "failed"):
+        raise click.ClickException(f"{task.id} is already {task.status.value}")
+    if config.hub.url:
+        if not info_of(task).get("item_id"):
+            _work_sync(ctx, beads)
+            task = beads.get(task.id) or task
+        item_id = info_of(task).get("item_id")
+        if not item_id:
+            raise click.ClickException(f"{task.id} is not on the hub yet; try again after a sync")
+        reply = _work_hub(config, item_id, lambda c: c.answer(item_id, text, option=option))
+        note_answers(beads, task, reply.get("item") or {})
+    else:
+        labels = [o.get("label") for o in (task.metadata or {}).get("work_options") or []]
+        if option is not None and option not in labels:
+            raise click.ClickException(f"{option!r} is not an option of {task.id}")
+        at = datetime.now(timezone.utc).isoformat()
+        answers = [*((task.metadata or {}).get("work_answers") or []),
+                   {"text": text, "option": option, "by": name, "at": at}]
+        beads.annotate(task.id, {"work_answers": answers, "answered_at": at})
+    click.echo(f"answered: {task.id}")
+
+
+@work.command("show")
+@click.argument("ref")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def work_show(ctx, ref, as_json):
+    """One work item with its answers."""
+    from .hub_sync import human_name, info_of
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    try:
+        t = _work_bead(beads, ref)
+    except click.ClickException:
+        if not config.hub.url:
+            raise
+        item = _work_hub(config, ref, lambda c: c.get_work(ref))
+        meta = item.get("metadata") or {}
+        row = {"id": None, "hubItem": item.get("id"), "title": item.get("title"),
+               "status": item.get("status"), "assignee": item.get("assigned_agent"),
+               "description": meta.get("description"), "answers": meta.get("answers") or [],
+               "answeredAt": meta.get("answered_at"), "pickup": None}
+    else:
+        row = {"id": t.id, "hubItem": info_of(t).get("item_id"), "title": t.title,
+               "status": t.status.value, "assignee": human_name(t), "description": t.description,
+               **_work_answers(t.metadata or {})}
+    if as_json:
+        click.echo(json.dumps(row, indent=2))
+        return
+    click.echo(f"{row['id'] or row['hubItem']}  {row['status']}  {row['assignee']}: {row['title']}")
+    if row["description"]:
+        click.echo(row["description"])
+    for a in row["answers"]:
+        chose = f" [{a['option']}]" if a.get("option") else ""
+        click.echo(f"  {a.get('at', '')[:16]} {a.get('by')}{chose}: {a.get('text')}")
+    pickup = row["pickup"] or {}
+    if pickup.get("bead"):
+        click.echo(f"  pickup: bead {pickup['bead']}" + ("  FAILED" if pickup.get("failed") else ""))
+
+
+@work.command("pickup")
+@click.option("--dry-run", is_flag=True, help="Say what would happen; file and change nothing.")
+@click.pass_context
+def work_pickup_cmd(ctx, dry_run):
+    """Act once on new answers (the cycle does this itself when switched on)."""
+    from .ext import work_pickup
+    config = Config.load(ctx.obj["config_path"])
+    if not dry_run:
+        if not work_pickup.enabled(config):
+            raise click.ClickException("off: set extension_settings.work_pickup.enabled: true")
+        _work_sync(ctx, open_lifecycle(config.tasks_path))
+    said, closed = work_pickup.run(config, dry_run=dry_run)
+    for line in said:
+        click.echo(line)
+    if not said:
+        click.echo("no new answers")
+    if closed and not dry_run:
+        _work_sync(ctx, open_lifecycle(config.tasks_path))
 
 
 def _work_done_at_hub(config, ref, result) -> bool:

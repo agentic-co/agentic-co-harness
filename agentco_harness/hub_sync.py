@@ -239,10 +239,12 @@ def pull_down(client: HubClient, beads: Beads, human: Optional[str], report: Syn
                           "work_kind": meta.get("work_kind") or "task", "origin": meta.get("origin") or "hub"})
             if created.status in _OPEN:
                 report.mirrored.append(created.id)
+                note_answers(beads, created, item)
             continue
         info = info_of(task)
         if info.get("closed") or task.status in _CLOSED_LOCALLY:
             continue
+        note_answers(beads, task, item)
         if status == "done":
             _close_locally(beads, task, item, "done", report)
         elif status == "failed":
@@ -253,6 +255,14 @@ def pull_down(client: HubClient, beads: Beads, human: Optional[str], report: Syn
             until = (item.get("metadata") or {}).get("snoozed_until")
             if until and until != (task.metadata or {}).get("snoozed_until"):
                 beads.annotate(task.id, {"snoozed_until": until, SYNC_KEY: {**info, "snoozed_pushed": until}})
+
+
+def note_answers(beads: Beads, task: Task, item: dict) -> None:
+    """Copy the answers the hub holds on an item onto its local bead."""
+    meta = item.get("metadata") or {}
+    answers = meta.get("answers")
+    if isinstance(answers, list) and answers != (task.metadata or {}).get("work_answers"):
+        beads.annotate(task.id, {"work_answers": answers, "answered_at": meta.get("answered_at")})
 
 
 # ------------------------------------------------------------------ entry points

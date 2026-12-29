@@ -195,6 +195,24 @@ class HubClient:
             payload["until"] = until
         return self._request("POST", f"/work/{item_id}/resolve", payload)
 
+    def get_work(self, item_id: str) -> dict:
+        data = self._request("GET", f"/work/{item_id}")
+        return data.get("item") or data
+
+    def answer(self, item_id: str, text: str, *, option: Optional[str] = None) -> dict:
+        """Write the assignee's answer on an open item; it stays open (hub `POST /work/{id}/answer`)."""
+        payload: dict = {"text": text}
+        if option is not None:
+            payload["option"] = option
+        try:
+            return self._request("POST", f"/work/{item_id}/answer", payload)
+        except HubRefusal as e:
+            # A hub without the route answers 404/405 with no refusal code of its own.
+            if e.http_status in (404, 405) and e.code.startswith("http_"):
+                raise HubRefusal("answer_unsupported", "this hub has no `work answer` yet; update the hub",
+                                 http_status=e.http_status) from e
+            raise
+
     def renew(self, item_id: str, attempt: int, ttl_seconds: Optional[int] = None) -> dict:
         """Extend the lease this node holds, fenced on `attempt`. The heartbeat of
         a long step; never moves the fence (hub `POST /work/{id}/renew`)."""

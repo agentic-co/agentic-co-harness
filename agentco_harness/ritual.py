@@ -137,6 +137,9 @@ def _read_work(spec: dict, config, since: datetime) -> dict:
         when = _parse_ts(getattr(t, "updated_at", None))
         person = human_name(t) is not None
         row = f"{t.id} [{kind_of(t) if person else 'agent'}] {status}: {t.title}"
+        pickup = (t.metadata or {}).get("work_pickup") or {}
+        if person and pickup.get("failed"):
+            row += f" (pickup: agent bead {pickup.get('bead')} failed)"
         recent = bool(when and when >= since)
         if status in ("done", "skipped", "cancelled"):
             if recent:

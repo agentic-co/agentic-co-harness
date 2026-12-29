@@ -2053,6 +2053,9 @@ class Orchestrator:
         # Automatic intake from a plane (off unless hub.intake): pull up to the
         # node's free capacity so mirrored items are ready for THIS cycle.
         _hub_sync.sync_cycle(self)
+        if (self.config.extension_settings or {}).get("work_pickup"):
+            from .ext import work_pickup
+            work_pickup.pickup_cycle(self)
         _hub_client.intake(self)
 
         # verify_child beads are never crowded out of a limited cycle —
