@@ -123,6 +123,44 @@ exactly and are not sent to the model. `People` is kept too. The model writes on
 `State`, `Open actions` and `Open questions`; code writes the links. To keep the
 record under 20,000 characters the oldest links go first.
 
+## Agent actions
+
+Off unless switched on:
+
+```yaml
+extension_settings:
+  topic_memory:
+    agent_actions: true
+    agent_actions_per_day: 2       # new beads per topic per day
+    owner_names: [Sam]             # optional, besides the inboxes' own users
+```
+
+After an update, and on `agentic-co topic actions <slug>`, each open action held
+by the node's owner is sorted by one tool-less model run into `prepare`
+(research, find a document, summarise, draft) or `owner_only` (decide, send,
+approve, attend, anything touching production, money or other people). Anything
+but a clean `prepare` is `owner_only`, and so is an action holding a web
+address. The owner is matched by exact name, ignoring case: `owner_names`, the
+node's `hub.human`, and each inbox's `user_id` and `user_name`.
+
+A `prepare` action becomes one bead for the node's `claude` executor, under the
+node's usual tool policy. The bead holds the action, the topic, the record's item
+id and the record's links, and asks for at most 400 words with a source link per
+claim, with nothing sent to anyone. **That last part is an instruction, not a
+control**: the action was derived from messages, and the agent can do whatever
+the node's executor can. Leave this off where that is too much.
+
+The same words (ignoring case and spacing) never file twice; the model wording an
+action differently in a later update does. An action matching the clean-room list
+is never filed, and nothing is filed when the node has no list. A failed bead is
+reported by `topic check` and filed again at most once a day.
+
+A finished bead's answer is written to `topics/prepared/<slug>/<bead id>.md`,
+and the next update adds one line under **Prepared for you** in the record: date,
+bead id, the answer's first sentence, and that path. `topic ask` can cite it.
+`topic check` also lists actions waiting for a bead and finished beads not yet
+attached.
+
 ## What starts an update
 
 A message the inbox triage logged, a meeting in the folder, or the daily sweep.
