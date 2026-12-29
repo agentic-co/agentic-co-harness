@@ -4098,6 +4098,68 @@ def topic_list_cmd(ctx, as_json):
         click.echo("no topics")
 
 
+@topic_group.command("proposals")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def topic_proposals_cmd(ctx, as_json):
+    """Recurring subjects with no topic yet, from the inbox day logs."""
+    from . import topics as topics_mod
+    from .ext import topic_proposals
+
+    config = Config.load(ctx.obj["config_path"])
+    try:
+        settled = topic_proposals.settle(config)
+        found = topic_proposals.refresh(config)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+    for line in settled:
+        click.echo(line, err=True)
+    if as_json:
+        click.echo(json.dumps(found))
+        return
+    for p in found:
+        rule = ", ".join(f"{k} {' '.join(v)}" for k, v in p["match"].items())
+        click.echo(f"{p['slug']}  {p['title']}\n  {rule}; {p['entries']} entries, {p['first']} to {p['last']}"
+                   + (f"; words: {', '.join(p['terms'])}" if p["terms"] else ""))
+        for link in p["links"]:
+            click.echo(f"  {link}")
+    if not found:
+        click.echo("no proposals")
+
+
+@topic_group.command("accept")
+@click.argument("slug")
+@click.pass_context
+def topic_accept_cmd(ctx, slug):
+    """Create the record for a proposal and add it to topics.yaml."""
+    from . import topics as topics_mod
+    from .ext import topic_memory, topic_proposals
+
+    config = Config.load(ctx.obj["config_path"])
+    try:
+        topic_proposals.accept(config, slug)
+        said = topic_proposals.wait(config, slug, topic_memory.settings(config).wait_s)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+    for line in said or [f"{slug}: record queued; the topic is listed once the hub has published it"]:
+        click.echo(line)
+
+
+@topic_group.command("dismiss")
+@click.argument("slug")
+@click.pass_context
+def topic_dismiss_cmd(ctx, slug):
+    """Never propose this one again."""
+    from . import topics as topics_mod
+    from .ext import topic_proposals
+
+    try:
+        topic_proposals.dismiss(Config.load(ctx.obj["config_path"]), slug)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+    click.echo(f"{slug}: dismissed")
+
+
 @topic_group.command("show")
 @click.argument("slug")
 @click.option("--refresh", is_flag=True, help="Run the update first.")
