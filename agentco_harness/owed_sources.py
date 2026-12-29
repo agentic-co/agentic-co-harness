@@ -33,7 +33,12 @@ OpenFeed = Callable[[Optional[dict]], Callable[[str], Any]]
 
 
 class ContextUnavailable(RuntimeError):
-    """The context could not be read. The message is a reason, never message text."""
+    """The context could not be read. The message is a reason, never message text.
+    `permanent` means a later read of the same reference fails the same way."""
+
+    def __init__(self, reason: str, *, permanent: bool = False) -> None:
+        super().__init__(reason)
+        self.permanent = permanent
 
 
 @dataclass(frozen=True)
@@ -114,10 +119,10 @@ class SlackSource(OwedSource):
         from .ext.slack_inbox import OUTPUT_SCHEMA, _PREAMBLE, SlackInboxAdapter
 
         if ref.container not in set(settings.allowlist):
-            raise ContextUnavailable("the conversation is not on this inbox's allowlist")
+            raise ContextUnavailable("the conversation is not on this inbox's allowlist", permanent=True)
         anchor = ref.thread_ts or ref.item_ts
         if not re.fullmatch(r"\d{1,12}(\.\d{1,9})?", anchor) or not re.fullmatch(r"[A-Z0-9]{1,32}", ref.container):
-            raise ContextUnavailable("the loop carries no usable thread reference")
+            raise ContextUnavailable("the loop carries no usable thread reference", permanent=True)
         adapter = SlackInboxAdapter(
             user_id=settings.user_id, allowlist=list(settings.allowlist),
             feed_run=open_feed(OUTPUT_SCHEMA), workspace_base_url=settings.workspace_base_url)
@@ -144,7 +149,7 @@ class SlackSource(OwedSource):
                              r.get("author") == settings.user_id, str(r.get("ts", "")), str(r.get("text", "")))
                     for r in rows]
         if not messages:
-            raise ContextUnavailable("the thread came back empty")
+            raise ContextUnavailable("the thread came back empty", permanent=True)
         others = [m["author"] for m in messages if not m["mine"]]
         return ThreadContext(requester=others[-1] if others else "", messages=messages[-MAX_MESSAGES:],
                              truncated=bool(page) or len(messages) > MAX_MESSAGES)
@@ -205,7 +210,7 @@ class JiraSource(OwedSource):
     def fetch_context(self, ref: ItemRef, settings: Any, open_feed: OpenFeed) -> ThreadContext:
         key = self.thread_id(ref)
         if not _KEY.fullmatch(key):
-            raise ContextUnavailable("the loop carries no ticket key")
+            raise ContextUnavailable("the loop carries no ticket key", permanent=True)
         tools = _tools(settings, ("getJiraIssue", "listJiraIssueComments"), "mcp__atlassian__")
         run = open_feed(JIRA_CONTEXT_SCHEMA)
         res = run(
@@ -309,7 +314,7 @@ class GithubSource(OwedSource):
 
         m = re.search(r"^https://[^/]+/([^/]+/[^/]+)/(pull|issues)/(\d{1,10})(?:$|[#?])", ref.permalink or "")
         if not m or not _REPO_RE.match(m.group(1)):
-            raise ContextUnavailable("the loop carries no pull request or issue link")
+            raise ContextUnavailable("the loop carries no pull request or issue link", permanent=True)
         (owner, repo), kind, number = m.group(1).split("/"), m.group(2), m.group(3)
         leaf = "pull_request_read" if kind == "pull" else "issue_read"
         tool = _tools(settings, (leaf,), "mcp__github__")[leaf]
@@ -342,7 +347,7 @@ class AdoSource(OwedSource):
         work = re.fullmatch(r"([^/]+)/_workitems/edit/(\d{1,10})", path)
         names = (pr.group(1), pr.group(2)) if pr else (work.group(1),) if work else ()
         if not names or not all(_PROJECT_RE.match(n) for n in names):
-            raise ContextUnavailable("the loop carries no pull request or work item link")
+            raise ContextUnavailable("the loop carries no pull request or work item link", permanent=True)
         leaf = "repo_pull_request_thread" if pr else "wit_work_item"
         tool = _tools(settings, (leaf,), "mcp__ado__")[leaf]
         if pr:

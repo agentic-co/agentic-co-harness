@@ -246,6 +246,23 @@ class TopicState:
         self.seen_path = self.dir / f"{slug}.seen.json"
         self.inflight_path = self.dir / f"{slug}.inflight.json"
         self.lock_path = self.dir / f"{slug}.lock"
+        self.refusal_path = self.dir / f"{slug}.refusal.json"
+
+    def refusal(self) -> Optional[dict]:
+        """The revision last refused or lost, until one is published: {state, code,
+        count (the same one in a row), at}."""
+        data = _read_json(self.refusal_path, None)
+        return data if isinstance(data, dict) else None
+
+    def note_refusal(self, what: str, code: str, at: str) -> None:
+        before = self.refusal() or {}
+        same = (before.get("state"), before.get("code")) == (what, code)
+        _atomic_write(self.refusal_path, json.dumps(
+            {"state": what, "code": code, "count": before.get("count", 0) + 1 if same else 1, "at": at},
+            sort_keys=True))
+
+    def clear_refusal(self) -> None:
+        self.refusal_path.unlink(missing_ok=True)
 
     def seen(self) -> set[str]:
         data = _read_json(self.seen_path, [])
@@ -302,16 +319,20 @@ def reconcile(state: TopicState, outbox_path: Path) -> tuple[str, str]:
     if final and final["state"] == "published":
         state.mark_seen(held.get("inputs") or [])
         state.release()
+        state.clear_refusal()
         return "published", ""
     if final:
         state.release()
-        return "refused", str(final.get("code") or "refused")
+        code = str(final.get("code") or "refused")
+        state.note_refusal("refused", code, str(held.get("pushed_at") or ""))
+        return "refused", code
     if queued:
         reason = "retryable" if mine else "queued"
         state.hold({**held, "reason": reason})
         return "pending", reason
     # No line and no answer: quarantined, or the receipt has rolled off.
     state.release()
+    state.note_refusal("lost", "no_receipt", str(held.get("pushed_at") or ""))
     return "lost", "no_receipt"
 
 

@@ -47,6 +47,10 @@ NOT_REACHED = "Not reached"
 LAYOUT = ("Owner notes", *MODEL_SECTIONS, "People", *LINK_SECTIONS, NOT_REACHED)
 #: The listed containers are swept for the owner's own messages this often.
 SWEEP_EVERY = timedelta(hours=20)
+#: Pages one daily sweep may read per container before it says it stopped short.
+SWEEP_PAGES = 30
+#: How long the same refusal twice keeps a topic from paying for another run.
+REFUSAL_HOLD = timedelta(hours=24)
 QUEUED = "queued, not yet on the hub"
 #: Why a source is not reached. The first two are looked at again on every run;
 #: the others stay in the record until that source is read.
@@ -57,6 +61,9 @@ RECHECKED = (BAD_CONFIG, NO_RUN, NO_MEETINGS)
 READ_FAILED = "could not be read"
 NO_READER = "no reader for its threads, summaries only"
 NOT_ALLOWED = "outside the inbox allowlist, summaries only"
+UNREADABLE = "a thread or ticket is gone or has no usable link, summaries only"
+PARENT_MISSING = "parent not found, a thread was read without its first message"
+SWEEP_INCOMPLETE = "sweep incomplete"
 MAX_LINE_CHARS = 280
 MAX_STATE_CHARS = 1500
 MAX_ACTIONS = 20
@@ -210,8 +217,13 @@ def merge_links(old_chunk: str, new: list[str], limit: int) -> list[str]:
     best: dict[str, str] = {}
     for line in [*lines, *new]:
         key = _link_key(line)
-        if key not in best or line[:10] >= best[key][:10]:
+        if key not in best:
             best[key] = line
+            continue
+        later, earlier = (line, best[key]) if line[:10] >= best[key][:10] else (best[key], line)
+        if "://" in earlier and "://" not in later:  # keep the link, move its date
+            later = later[:10] + earlier[10:]
+        best[key] = later
     return sorted(best.values(), key=lambda s: s[:10], reverse=True)[:limit]
 
 
@@ -417,12 +429,21 @@ def default_reader(source: Source, ref: ItemRef, now: datetime) -> list[dict]:
     adapter = build_inbox_adapter(wider, run, None, now)  # type: ignore[arg-type]
     adapter.containers(list(inbox.allowlist))
     got, _expired = adapter.fetch_threads([(ref.container, anchor)], include_parent=True)
-    if not got:
+    note = PARENT_MISSING if getattr(adapter, "parents_missing", None) else ""
+    if not got and not note:
         raise NotImplementedError(inbox.source)
-    return [{"who": i.author_name or i.author, "ts": i.ts, "text": i.text} for i in got]
+    return Partial(({"who": i.author_name or i.author, "ts": i.ts, "text": i.text} for i in got), note)
 
 
 Reader = Callable[[Source, ItemRef, datetime], list]
+
+
+class Partial(list):
+    """What a read returned, with why it is not all of it ("" when it is)."""
+
+    def __init__(self, items: Any = (), note: str = "") -> None:
+        super().__init__(items)
+        self.note = note
 
 
 def default_sweeper(source: Source, containers: set[str], since: datetime, now: datetime) -> list:
@@ -435,11 +456,24 @@ def default_sweeper(source: Source, containers: set[str], since: datetime, now: 
     inbox = source.inbox
     assert inbox is not None
     module = importlib.import_module(f".{inbox.source}_inbox", __package__)
-    adapter = build_inbox_adapter(inbox, open_feed(inbox)(module.OUTPUT_SCHEMA), None, now)  # type: ignore[arg-type]
-    out: list = []
+    run = open_feed(inbox)(module.OUTPUT_SCHEMA)
+    last: list = [None]  # the newest run's page cursor
+
+    def tracked(prompt: str) -> Any:
+        res = run(prompt)
+        data = getattr(res, "data", None)
+        last[0] = data.get("next_cursor") if isinstance(data, dict) else None
+        return res
+
+    wider = dataclasses.replace(inbox, adapter_options={"max_pages": SWEEP_PAGES, **inbox.adapter_options})
+    adapter = build_inbox_adapter(wider, tracked, None, now)  # type: ignore[arg-type]
+    out = Partial()
     for container in adapter.containers(list(inbox.allowlist)):
         if container.id in containers:
+            last[0] = None
             out += adapter.fetch(container, f"{since.timestamp():.6f}")[0]
+            if last[0]:  # the adapter stopped at its page cap
+                out.note = SWEEP_INCOMPLETE
     return out
 
 
@@ -458,8 +492,11 @@ def sweep(topic: topics.Topic, st: Settings, sources: list[Source], state: topic
     seen = state.seen()
     pending = {k: v for k, v in (data.get("pending") or {}).items() if k not in seen}
     last = parse_ts(str(data.get("at") or ""))
+    tried = parse_ts(str(data.get("tried") or "")) or last
+    short = [s for s in data.get("incomplete") or [] if isinstance(s, str)]
     read: set[str] = set()
-    if last is None or now - last >= SWEEP_EVERY:
+    if tried is None or now - tried >= SWEEP_EVERY:
+        short = []
         oldest = now - timedelta(days=st.lookback_days)
         since = max(oldest, last - timedelta(hours=1)) if last else oldest
         complete = True
@@ -475,6 +512,8 @@ def sweep(topic: topics.Topic, st: Settings, sources: list[Source], state: topic
                 complete = False
                 continue
             read.add(source.label)
+            if getattr(items, "note", ""):
+                short.append(source.label)
             for item in items:
                 key = item_key(item)
                 if item.author == inbox.user_id and key not in seen:
@@ -484,8 +523,13 @@ def sweep(topic: topics.Topic, st: Settings, sources: list[Source], state: topic
                         "permalink": item.permalink, "author": item.author, "summary": "",
                         "label_of": source.label}
         if complete:
-            data["at"] = now.isoformat()
-    _atomic_write(path, json.dumps({"at": data.get("at", ""), "pending": pending}, indent=1, sort_keys=True))
+            data["tried"] = now.isoformat()
+            if not short:  # a sweep cut short is read again from the same point
+                data["at"] = now.isoformat()
+    for label in short:
+        notes.setdefault(label, SWEEP_INCOMPLETE)
+    _atomic_write(path, json.dumps({"at": data.get("at", ""), "tried": data.get("tried", ""),
+                                    "incomplete": short, "pending": pending}, indent=1, sort_keys=True))
     return list(pending.values()), read
 
 
@@ -557,11 +601,20 @@ def fetch_messages(rows: list[tuple[Source, dict]], now: datetime, reader: Reade
         except NotImplementedError:
             notes[source.label] = NO_READER
             continue
+        except ContextUnavailable as e:
+            if e.permanent:  # no later run reads it either: the summaries stand for it
+                notes.setdefault(source.label, UNREADABLE)
+            else:
+                notes[source.label] = READ_FAILED
+                retry.update(keys)
+            continue
         except Exception:  # noqa: BLE001 - reason only; these inputs are tried again
             notes[source.label] = READ_FAILED
             retry.update(keys)
             continue
         read.add(source.label)
+        if getattr(got, "note", ""):
+            notes.setdefault(source.label, got.note)
         length = sum(len(m["text"]) for m in got)
         if texts and size + length > MAX_SOURCE_CHARS:
             retry.update(keys)  # whole in a later run, not cut in this one
@@ -679,6 +732,11 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     if settled == "pending":
         return Result(topic.slug, "in_flight", why)
     last = f"{settled}: {why}" if why else ("" if settled == "none" else settled)
+    refused = state.refusal()
+    if refused and refused.get("state") == "refused" and refused.get("count", 0) >= 2:
+        since = parse_ts(str(refused.get("at") or ""))
+        if since and now - since < REFUSAL_HOLD:
+            return Result(topic.slug, "failed", f"refused_twice: {refused.get('code')}", last=last)
     sources = connected(config)
     notes: dict[str, str] = {}
     missed: list[str] = []
@@ -714,7 +772,10 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     kept: dict[str, str] = {}
     withheld: dict[str, int] = {}
     if not merging and missed == old_missed:
-        return done("failed", "sources_not_read", count) if retry else done("nothing_new")
+        if retry:
+            return done("failed", "sources_not_read", count)
+        state.clear_refusal()  # nothing is waiting to be written
+        return done("nothing_new")
 
     if merging:
         texts += [("standard", m.text) for m in meetings]
@@ -734,8 +795,8 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
                 if before:
                     kept[name] = before
     else:  # only what was reached changed: the model's sections stay as they are
-        sections = {n: [ln[2:] for ln in record.sections.get(n, "").splitlines() if ln.startswith("- ")]
-                    for n in MODEL_SECTIONS}
+        sections = {n: [] for n in MODEL_SECTIONS}
+        kept = {n: record.sections.get(n, "\n") for n in MODEL_SECTIONS}
 
     new = _links(topic, rows, meetings, now)
     links = {n: merge_links(record.sections.get(n, ""), new[n], st.link_limit) for n in LINK_SECTIONS}
@@ -758,8 +819,9 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
                 "pushed_at": now.isoformat()})
     return dataclasses.replace(
         done("pushed", "", len(inputs)), withheld=sum(withheld.values()),
-        state_kept_previous="State" in kept, open_actions_kept_previous="Open actions" in kept,
-        open_questions_kept_previous="Open questions" in kept)
+        state_kept_previous=merging and "State" in kept,
+        open_actions_kept_previous=merging and "Open actions" in kept,
+        open_questions_kept_previous=merging and "Open questions" in kept)
 
 
 def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:
@@ -785,16 +847,30 @@ def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:
     return results
 
 
+def problem(config: Any, result: Result) -> str:
+    """Why this result is not fine; "" when it is. A revision the hub refused or
+    lost counts until one is published, whichever call settled it."""
+    if result.status == "failed":
+        return result.reason or "failed"
+    held = topics.TopicState(topics.node_dir(config), result.slug).refusal()
+    if held:
+        return f"last revision {held.get('state')}: {held.get('code')}"
+    return f"last revision {result.last}" if result.last.startswith(("refused", "lost")) else ""
+
+
 def last_failures(config: Any) -> list[str]:
     """Why the last update of each listed topic is not fine; empty when it is."""
     ran = _read_json(topics.node_dir(config) / topics.STATE_DIR / LAST_RUN, {})
     problems = []
     for topic in configured_topics(config):
         row = ran.get(topic.slug) if isinstance(ran, dict) else None
+        held = topics.TopicState(topics.node_dir(config), topic.slug).refusal()
         if not row:
             problems.append(f"{topic.slug}: never updated")
         elif row.get("status") == "failed":
             problems.append(f"{topic.slug}: {row.get('reason', 'failed')}")
+        if held:
+            problems.append(f"{topic.slug}: last revision {held.get('state')}: {held.get('code')}")
     return problems
 
 
@@ -838,6 +914,7 @@ class Answer:
     more: int = 0  # claims past the cap
     withheld: int = 0  # claims left out because they quoted a source
     withheld_links: list = dataclasses.field(default_factory=list)
+    owner_notes: str = ""  # from the record, for the reader only: never sent to the model
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -1018,7 +1095,8 @@ def ask(
     record = parse_record(_queued_body(config, topic) or str(item.get("body") or ""))
     answer.record_updated_at = str(item.get("updated_at") or "")
     words = topics.question_words(question)
-    held = "".join(record.sections.get(n, "") for n in ("Owner notes", *MODEL_SECTIONS, "People")).lower()
+    answer.owner_notes = record.sections.get("Owner notes", "").strip()
+    held = "".join(record.sections.get(n, "") for n in (*MODEL_SECTIONS, "People")).lower()
     named = {w for n in (topic.title, *topic.terms) for w in topics.question_words(n)}
     wanted = [w for w in words if w not in named]
     notes: dict[str, str] = {}
@@ -1032,7 +1110,8 @@ def ask(
     links = [link for _, _, link in _record_links(record)]
     data = {
         "record": {"link": own, "links": links,
-                   **{n: record.sections.get(n, "").strip() for n in LAYOUT if n != NOT_REACHED},
+                   **{n: record.sections.get(n, "").strip() for n in LAYOUT
+                      if n not in ("Owner notes", NOT_REACHED)},
                    "other": (record.preamble + record.extras).strip()},
         "sources": followed,
     }
@@ -1051,7 +1130,11 @@ def ask(
     texts = [("strict", s["text"]) for s in followed]
     allowed = {own, *links}
     for row in rows:
-        if isinstance(row, dict) and isinstance(row.get("claim"), str) and row.get("link") in allowed:
+        if not (isinstance(row, dict) and isinstance(row.get("claim"), str)):
+            continue
+        if not isinstance(row.get("link"), str):
+            answer.withheld += 1
+        elif row["link"] in allowed:
             claim = _clean(row["claim"], len(row["claim"]))  # whole: the cap is on their number
             if not claim or claim == WITHHELD:
                 continue
@@ -1082,7 +1165,7 @@ def handle(orch: Any, task: Any, now: datetime) -> bool:
         orch.beads.report_result(task.id, attempt, TaskStatus.FAILED,
                                  result=json.dumps({"status": "failed", "code": type(e).__name__}))
         return False
-    ok = all(r.status != "failed" for r in results)
+    ok = not any(problem(orch.config, r) for r in results)
     orch.beads.report_result(task.id, attempt, TaskStatus.DONE if ok else TaskStatus.FAILED,
                              result=json.dumps([r.to_dict() for r in results]))
     return ok
