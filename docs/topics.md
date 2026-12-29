@@ -136,6 +136,12 @@ and the first message included.
   The model run that reads it saves no session and runs no hooks; the feed runs
   that fetch it save no session. Hooks configured on the machine still run during
   feed runs, and a hook that logs tool results would log what was read.
-- A model line that repeats eight words of a source is withheld.
+- A sentence or line of the model's answer that repeats eight words of a source
+  (or a whole short message from a strict-retention inbox) is left out, and the
+  run result counts it as `withheld`. A section this would empty keeps its
+  earlier text (`state_kept_previous` and its two siblings).
+- A hand-added section whose header only starts with a known name (a
+  `## Meetings (old)` beside `## Meetings`) is kept as it is, so the record can
+  carry both.
 - The record holds permalinks. A clean-room list that names your chat host under
   `internal_domains` refuses the whole revision (`clean_room_refused`).

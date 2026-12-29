@@ -69,6 +69,7 @@ STRICT_WORDS = 4
 MAX_BODY_BYTES = 60_000
 WITHHELD = "(quote withheld, see the links)"
 
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 _HEADER = re.compile(r"^##[ \t]+(.*?)[ \t\r]*(?:\n|\Z)", re.M)
 _URL = re.compile(r"^https?://[^\s|]+$")
 
@@ -155,7 +156,15 @@ def _bullets(lines: list[str]) -> str:
     return "".join(f"- {line}\n" for line in lines) + "\n"
 
 
-def render(record: Record, model: Mapping[str, list[str]], links: Mapping[str, list[str]]) -> str:
+def _carried(chunk: str) -> str:
+    """A model section as the record had it, less any placeholder bullet; "" when
+    nothing else is in it."""
+    out = "".join(ln for ln in chunk.splitlines(keepends=True) if ln.strip() != f"- {WITHHELD}")
+    return out if out.strip() else ""
+
+
+def render(record: Record, model: Mapping[str, list[str]], links: Mapping[str, list[str]],
+           kept: Mapping[str, str] = {}) -> str:
     """The body, trimmed to fit: oldest links first, then model lines. Carried
     text is never cut."""
     model = {k: list(v) for k, v in model.items()}
@@ -165,7 +174,7 @@ def render(record: Record, model: Mapping[str, list[str]], links: Mapping[str, l
         if record.preamble and not record.preamble.endswith("\n"):
             out.append("\n")
         out.append(_section("Owner notes", record.sections.get("Owner notes", "\n")))
-        out += [_section(n, _bullets(model[n])) for n in MODEL_SECTIONS]
+        out += [_section(n, kept[n] if n in kept else _bullets(model[n])) for n in MODEL_SECTIONS]
         out.append(_section("People", record.sections.get("People", "\n")))
         if record.extras:
             out.append(record.extras if record.extras.endswith("\n") else record.extras + "\n")
@@ -305,29 +314,46 @@ def parse_model(text: str) -> dict:
     return doc
 
 
-def safe_sections(doc: dict, sources: list[tuple[str, str]]) -> dict[str, list[str]]:
-    """The model's words as one-line bullets, under the inbox's retention rules.
-    `sources` is (retention, text) for everything the model read verbatim."""
+def safe_sections(doc: dict, sources: list[tuple[str, str]]) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """The model's words as one-line bullets, under the inbox's retention rules, and how
+    many sentences or lines of each section were left out. `sources` is (retention, text)
+    for everything the model read verbatim; the current record is never one of them."""
     strict = [f" {' '.join(_words(t))} " for r, t in sources
               if r == "strict" and len(_words(t)) >= STRICT_WORDS]
+    withheld = dict.fromkeys(MODEL_SECTIONS, 0)
 
-    def safe(text: str, limit: int = MAX_LINE_CHARS) -> str:
+    def quotes(text: str) -> bool:
+        words = f" {' '.join(_words(text))} "
+        return any(shares_verbatim_span(text, t) for _, t in sources) or any(s in words for s in strict)
+
+    def safe(section: str, text: str, limit: int = MAX_LINE_CHARS) -> str:
         out = _clean(text, limit)
-        words = f" {' '.join(_words(out))} "
-        if any(shares_verbatim_span(out, t) for _, t in sources) or any(s in words for s in strict):
-            return WITHHELD
+        if out == WITHHELD:  # an old placeholder the model repeated
+            return ""
+        if quotes(out):
+            withheld[section] += 1
+            return ""
         return out
 
-    state = safe(doc["state"], MAX_STATE_CHARS)
+    state = ""
+    for sentence in _SENTENCE_END.split(doc["state"]):
+        part = safe("State", sentence, MAX_STATE_CHARS)
+        if part:
+            joined = f"{state} {part}".strip()
+            if quotes(joined):  # a copied span that straddles two sentences
+                withheld["State"] += 1
+            else:
+                state = joined
     actions = []
     for a in doc["open_actions"][:MAX_ACTIONS]:
-        what = safe(a["what"])
+        what = safe("Open actions", a["what"])
         if what:
-            since = safe(a["since"], 40)
-            actions.append(f"{safe(a['owner'], 80) or 'unassigned'}: {what}"
+            since = safe("Open actions", a["since"], 40)
+            actions.append(f"{safe('Open actions', a['owner'], 80) or 'unassigned'}: {what}"
                            + (f" (since {since})" if since else ""))
-    questions = [q for q in (safe(q) for q in doc["open_questions"][:MAX_QUESTIONS]) if q]
-    return {"State": [state] if state else [], "Open actions": actions, "Open questions": questions}
+    questions = [q for q in (safe("Open questions", q) for q in doc["open_questions"][:MAX_QUESTIONS]) if q]
+    return ({"State": [_clean(state, MAX_STATE_CHARS)] if state else [], "Open actions": actions,
+             "Open questions": questions}, withheld)
 
 
 # -- sources ----------------------------------------------------------------------
@@ -610,6 +636,12 @@ class Result:
     #: What the last revision came to, when this run settled one.
     last: str = ""
     not_reached: tuple[str, ...] = ()
+    #: Sentences and lines of the model's answer left out of the record as quotes.
+    withheld: int = 0
+    #: The section would have been emptied, so the record's earlier text stands.
+    state_kept_previous: bool = False
+    open_actions_kept_previous: bool = False
+    open_questions_kept_previous: bool = False
 
     def to_dict(self) -> dict:
         return {k: v for k, v in dataclasses.asdict(self).items() if v not in ("", 0, ())}
@@ -678,6 +710,8 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     missed = not_reached(old_chunk, sources, notes, read | swept_labels)
     old_missed = [ln[2:] for ln in old_chunk.splitlines() if ln.startswith("- ")]
     merging = bool(rows or meetings)
+    kept: dict[str, str] = {}
+    withheld: dict[str, int] = {}
     if not merging and missed == old_missed:
         return done("failed", "sources_not_read", count) if retry else done("nothing_new")
 
@@ -691,7 +725,13 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
             return done("failed", "model_output_invalid", count)
         except Exception as e:  # noqa: BLE001 - e.g. EgressDenied; a fixed word, never text
             return done("failed", _failure_reason(e), count)
-        sections = safe_sections(doc, texts)
+        sections, withheld = safe_sections(doc, texts)
+        for name in MODEL_SECTIONS:
+            # An empty list can mean everything was resolved; an empty State cannot.
+            if not sections[name] and (name == "State" or withheld[name]):
+                before = _carried(record.sections.get(name, ""))
+                if before:
+                    kept[name] = before
     else:  # only what was reached changed: the model's sections stay as they are
         sections = {n: [ln[2:] for ln in record.sections.get(n, "").splitlines() if ln.startswith("- ")]
                     for n in MODEL_SECTIONS}
@@ -701,7 +741,7 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     links[NOT_REACHED] = missed
     inputs = [r[1]["item_key"] for r in rows] + [m.id for m in meetings]
     try:
-        body = render(record, sections, links)
+        body = render(record, sections, links, kept)
         pushed = memory.revise(outbox, item_id=topic.item_id, expected_version=version, body=body,
                                agent_label="topic-record-update",
                                attempt_id=f"{topic.slug}:{now.isoformat()}")
@@ -715,7 +755,10 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
         return done("failed", e.code, count)
     state.hold({"line_id": pushed.line["line_id"], "inputs": inputs, "expected_version": version,
                 "pushed_at": now.isoformat()})
-    return done("pushed", "", len(inputs))
+    return dataclasses.replace(
+        done("pushed", "", len(inputs)), withheld=sum(withheld.values()),
+        state_kept_previous="State" in kept, open_actions_kept_previous="Open actions" in kept,
+        open_questions_kept_previous="Open questions" in kept)
 
 
 def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:

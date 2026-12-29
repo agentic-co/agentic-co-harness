@@ -56,9 +56,10 @@ def test_no_verbatim_span_or_strict_text_in_the_record_or_on_disk(tmp_path):
         "state": f"Sam said {THREAD_TEXT}",
         "open_actions": [{"owner": "Sam", "what": MEETING_TEXT, "since": ""}],
         "open_questions": [f"Is it true: {SHORT}?"]}
-    assert node.update().status == "pushed"
+    result = node.update()
+    assert (result.status, result.withheld) == ("pushed", 3)
     for text in (node.body(), node.disk_text()):
         assert not shares_verbatim_span(text, THREAD_TEXT)
         assert not shares_verbatim_span(text, MEETING_TEXT)
         assert SHORT not in text
-    assert node.body().count(topic_memory.WITHHELD) == 3
+    assert topic_memory.WITHHELD not in node.body()
