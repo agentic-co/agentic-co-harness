@@ -357,7 +357,7 @@ class AdoInboxAdapter:
     # -- tracked loops --------------------------------------------------------
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """As GitHub: loops close on a later own item for the same PR/work item, or age
         out. A pair older than ``thread_ttl_days`` is returned as expired. No call."""

@@ -156,8 +156,8 @@ Run `agentic-co <command> --help` before using a flag you have not seen here.
 
 ## Memory writes (optional)
 
-Writing a memory item to a hub (`agentic-co memory remember`) is off until two
-prerequisites are met. Both fail closed: without them the write is refused, and
+Writing a memory item to a hub (`agentic-co memory remember`, or `memory revise`
+for one that exists) is off until two prerequisites are met. Both fail closed: without them the write is refused, and
 nothing is written to disk.
 
 1. **Enable the `knowledge` class.** `outbox.enabled_classes` defaults to
@@ -193,8 +193,22 @@ whole words, case-insensitively.
 is not set up, `DEGRADED` when it is half set up (for example a clean-room file
 exists but `knowledge` is not enabled), and `BROKEN` only when
 `outbox.clean_room_path` names a file that cannot be loaded. Reading memory
-(`agentic-co memory search`) needs a hub (see [connections](connections.md#the-hub-kind-and-the-hub-block))
-but neither prerequisite.
+(`agentic-co memory search`, `get`, `history`) needs a hub (see
+[connections](connections.md#the-hub-kind-and-the-hub-block)) but neither prerequisite.
+
+```sh
+agentic-co memory get <item_id>        # the item and its version
+agentic-co memory history <item_id>    # who changed it, and when
+agentic-co memory revise <item_id> --expected-version 3 --body-file note.md
+```
+
+`revise` takes `--title`, `--body` or `--body-file`, `--kind`, `--tag` (repeat it;
+the list replaces the old one), and `--provenance-kind` with `--provenance-ref`.
+It queues one `memory_revise` outbox line; it does not talk to the hub, so a stale
+`--expected-version` is refused when the line is delivered. The hub must know the
+`memory_revise` verb. A title is at most 200 characters, a body 20,000, and there
+are at most 20 tags of 64. The whole outbox line is also limited to 64 KiB, which
+a long body in a non-Latin script can reach first.
 
 ## Claude Code plugin (optional)
 

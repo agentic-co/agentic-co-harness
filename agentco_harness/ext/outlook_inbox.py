@@ -268,7 +268,7 @@ class OutlookInboxAdapter:
         return items
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """Mail loops close through ``sweep_own`` (the thread id is an opaque conversation
         id, not a timestamp), so nothing is read here and opaque ids are never expired

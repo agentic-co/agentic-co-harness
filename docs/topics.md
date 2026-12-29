@@ -1,0 +1,149 @@
+# Topic records
+
+A topic is a vendor, a project or a workstream. Its record is one shared memory
+item on the node's hub, revised in place as new chat threads, tickets and
+meetings arrive. A brief or a ritual reads the record and only then looks for
+what is newer.
+
+## Set up
+
+1. Turn on memory writes ([install](install.md#memory-writes-optional)). The hub
+   and its drainer must know the `memory_revise` verb.
+2. Create the record once (`agentic-co memory remember`), deliver it, and take its
+   id from `agentic-co memory search`.
+3. List the topic in `topics.yaml`, beside the node's task store:
+
+```yaml
+topics:
+  - slug: vendor-alpha
+    title: Vendor Alpha
+    item_id: mem-0123456789ab
+    match:                         # any one of these is enough
+      containers: [C0EXAMPLE]      # inbox container ids
+      ticket_keys: [EXM-12]
+      ticket_prefixes: [ALPHA]     # ALPHA-1, ALPHA-2, ...
+      terms: [Vendor Alpha]        # whole words, in a summary or a meeting
+```
+
+4. Say what feeds it, in `config.yaml`:
+
+```yaml
+extensions: [agentco_harness.ext.topic_memory]
+extension_settings:
+  topic_memory:
+    inboxes: [inbox-slack.yaml]    # inbox triage configs; see "Sources" below
+    meetings_dir: meetings         # optional
+    link_limit: 40                 # links kept per section
+    lookback_days: 14              # how far back day logs are read
+    max_inputs: 60                 # per topic per run; the rest wait
+    model_tier: worker
+    timeout_s: 600
+    ask_links: 6                   # links `ask` may open for one question
+    wait_s: 30                     # how long `show --refresh` and `ask` wait for the drainer
+    model_workdir: ~/accounts/main # optional; see below
+```
+
+The model runs under the same account environment as the feeds. `model_workdir`
+names the directory; without it, the `workdir` of the first inbox's feed profile
+is used. When that directory, or one above it, has an `.envrc`, the run is
+started through `direnv exec`; otherwise it uses the machine's own login. A
+failed run is reported as `model_failed: auth`, `timeout`, `exit_nonzero`,
+`truncated`, `not_launched` or `egress_denied`.
+
+Give paths in full: a relative one is read from the directory the command runs in.
+
+`meetings_dir` is this node's own folder, one sub-folder per meeting holding
+`meeting.json` (a `title`, optionally a start time) and `summary.json` (any
+shape; its text is read). A folder with no summary yet is looked at again. Nothing
+outside the folder is opened, so put only this company's meetings in it.
+
+## Sources
+
+The sources are every inbox config that any `extension_settings` section lists
+under `inboxes` (this one, `owed_replies`, any other). Connect one and it is read
+from the next run on: chat, tickets, code hosts, mail. A thread or ticket is read
+whole through that inbox's feed profile. A source that cannot be read is named in
+the record under **Not reached** and in answers; its inputs wait, except where
+nothing can read its threads (mail, for one), where the inbox's paraphrase is used.
+
+## Ask
+
+```sh
+agentic-co topic ask "what seat price did Vendor Alpha give?" [--topic vendor-alpha] [--json]
+```
+
+The topic is the one named, else the one whose title, terms or ticket keys the
+question uses, else the one the hub's memory search finds. The record is updated
+first. If it does not hold every word the question turns on, the newest links are
+opened, read in memory only, and one tool-less model run answers with a link per
+claim and an "as of" time. A claim citing anything else is dropped. A claim is
+never cut short: past twenty the answer says how many more there are, and one
+that quotes a source is left out and counted, with its link. No matching
+topic is answered "not in memory". In code: `topic_memory.ask(config, question)`.
+
+## Use
+
+```sh
+agentic-co topic list
+agentic-co topic show vendor-alpha              # the record on the hub
+agentic-co topic show vendor-alpha --refresh    # update first, then show
+agentic-co topic update --all
+agentic-co recurring add "Topic records" --every 1d --type topic_record_update
+```
+
+An update only queues a revision; the drainer publishes it, and the next run
+reads the receipt. Until then the topic is `in_flight` and nothing else is pushed
+for it. A refused revision (the record changed meanwhile, or the hub said no)
+keeps its inputs for the next run.
+
+As a ritual source ([the ritual settings](../asops/company-rituals/)):
+
+```yaml
+extension_settings:
+  ritual:
+    sources:
+      - {name: vendor-alpha, kind: command, argv: [agentic-co, -c, /path/to/node/config.yaml, topic, show, vendor-alpha]}
+```
+
+## The record
+
+`Owner notes`, `State`, `Open actions`, `Open questions`, `People`, `Meetings`,
+`Threads`, `Tickets`. Write corrections under **Owner notes**: they are kept
+exactly and are not sent to the model. `People` is kept too. The model writes only
+`State`, `Open actions` and `Open questions`; code writes the links. To keep the
+record under 20,000 characters the oldest links go first.
+
+## What starts an update
+
+A message the inbox triage logged, a meeting in the folder, or the daily sweep.
+
+The triage does not log your own messages, so **a conversation where only you
+posted starts no update until the daily run sweeps the topic's listed
+containers**. Once a day, each container under `match.containers` that an inbox
+allowlists is read for your messages, back to the last sweep (the first time,
+`lookback_days`). The sweep does not find:
+
+- your reply in an older thread that the channel history does not list;
+- anything in a container the topic does not list (a term or ticket match alone
+  sweeps nothing);
+- your messages in Teams `chats`, which the adapter cannot read by sender.
+
+Once a thread is matched by any message in it, it is read whole, your replies
+and the first message included.
+
+## Limits
+
+- Threads are read only in containers the inbox allowlists.
+- Message and meeting text is held in memory and never written by this feature.
+  The model run that reads it saves no session and runs no hooks; the feed runs
+  that fetch it save no session. Hooks configured on the machine still run during
+  feed runs, and a hook that logs tool results would log what was read.
+- A sentence or line of the model's answer that repeats eight words of a source
+  (or a whole short message from a strict-retention inbox) is left out, and the
+  run result counts it as `withheld`. A section this would empty keeps its
+  earlier text (`state_kept_previous` and its two siblings).
+- A hand-added section whose header only starts with a known name (a
+  `## Meetings (old)` beside `## Meetings`) is kept as it is, so the record can
+  carry both.
+- The record holds permalinks. A clean-room list that names your chat host under
+  `internal_domains` refuses the whole revision (`clean_room_refused`).

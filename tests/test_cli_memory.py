@@ -1,4 +1,4 @@
-"""`agentic-co memory remember|search`: thin CLI over agentco_harness.memory.
+"""`agentic-co memory remember|search|get|history|revise`: thin CLI over agentco_harness.memory.
 Every name below is fabricated."""
 
 from __future__ import annotations
@@ -104,3 +104,40 @@ def test_remember_surfaces_a_clean_room_refusal(tmp_path):
     cfg = write_config(tmp_path)
     r = run(cfg, *REMEMBER, "--body", "ask about Quillfeather")
     assert r.exit_code != 0 and "clean room" in r.output and lines(tmp_path) == []
+
+
+def test_get_and_history_read_from_the_hub(tmp_path, monkeypatch):
+    _, url, srv = make_plane()
+    try:
+        monkeypatch.setenv("AGENTCO_HUB_SECRET", SECRET)
+        cfg = write_config(tmp_path, hub_url=url)
+        r = run(cfg, "get", "mem-1")
+        assert r.exit_code == 0, r.output
+        assert "mem-1  v1  Retry the export once" in r.output and "Retry once." in r.output
+        assert json.loads(run(cfg, "get", "mem-1", "--json").output)["version"] == 1
+        r = run(cfg, "history", "mem-1")
+        assert r.exit_code == 0 and "v1  create  tester" in r.output
+        assert json.loads(run(cfg, "history", "mem-1", "--json").output)[0]["action"] == "create"
+        for command in ("get", "history"):
+            r = run(cfg, command, "mem-9")
+            assert r.exit_code != 0 and "not_found" in r.output
+    finally:
+        srv.shutdown()
+
+
+def test_revise_queues_one_memory_revise_line(tmp_path):
+    cfg = write_config(tmp_path)
+    r = run(cfg, "revise", "mem-1", "--expected-version", "3", "--body-file", "-",
+            "--tag", "export", "--json", input="new text")
+    assert r.exit_code == 0, r.output
+    (line,) = lines(tmp_path)
+    assert line["verb"] == "memory_revise"
+    assert line["payload"] == {"item_id": "mem-1", "expected_version": 3, "body": "new text",
+                               "tags": ["export"]}
+    assert json.loads(r.output)["written"] is True
+
+
+def test_revise_with_no_fields_is_refused(tmp_path):
+    cfg = write_config(tmp_path)
+    r = run(cfg, "revise", "mem-1", "--expected-version", "3")
+    assert r.exit_code != 0 and "nothing to revise" in r.output and lines(tmp_path) == []

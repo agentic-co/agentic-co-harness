@@ -245,14 +245,15 @@ class SlackInboxAdapter:
     # -- tracked threads ------------------------------------------------------
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """Replies for tracked (container_id, thread_ts) pairs.
 
         Per-thread cursors come from the WatermarkStore (default: the thread
         parent's ts). A thread with no activity for ``thread_ttl_days`` is
         expired: not fetched, and returned in the second element so the caller
-        can stop tracking it.
+        can stop tracking it. ``include_parent`` also returns the thread's first
+        message, ahead of its replies.
         """
         out: list[InboxItem] = []
         expired: list[tuple[str, str]] = []
@@ -266,11 +267,17 @@ class SlackInboxAdapter:
                 expired.append((cid, tts))
                 continue
             items: list[InboxItem] = []
+            parent: InboxItem | None = None
             page: str | None = None
             for _ in range(self._max_pages):
-                data = self._call(self._thread_prompt(cid, tts, eff, page))
+                prompt = self._thread_prompt(cid, tts, eff, page)
+                if include_parent:
+                    prompt += f" Also return the parent message itself (ts {tts}), whatever its age."
+                data = self._call(prompt)
                 for row in data["items"]:
                     if row.get("id") == tts or row.get("ts") == tts:
+                        if include_parent and parent is None:
+                            parent = self._to_item(row, cid, "thread", mentions_sweep=False)
                         continue  # the parent is not a reply
                     it = self._to_item(
                         row, cid, "thread", mentions_sweep=False, thread_default=tts
@@ -282,7 +289,7 @@ class SlackInboxAdapter:
                     break
             items = self._dedupe(items, cid, tts, eff)
             self._advance(cid, tts, eff, items, None)
-            out.extend(items)
+            out.extend([parent, *items] if parent else items)
         return out, expired
 
     # -- mentions sweep -------------------------------------------------------

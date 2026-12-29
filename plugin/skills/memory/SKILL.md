@@ -5,7 +5,7 @@ description: Search the hub's shared memory, or queue an item to remember, via `
 
 # Shared memory (experimental)
 
-A wrapper over `agentic-co memory search` and `agentic-co memory remember`, which
+A wrapper over `agentic-co memory search|get|history|remember|revise`, which
 call `agentco_harness/memory.py`.
 
 Be honest with the user about the state of this feature:
@@ -41,6 +41,17 @@ agentic-co memory remember --owner <owner> --level <level> --layer personal|shar
   --title "<title>" --body "<text>" \
   --provenance-kind <bead|run> --provenance-ref <id> [--kind <kind>] [--tag <t>]...
 ```
+
+## Read one and revise it
+
+```sh
+agentic-co memory get <item_id>
+agentic-co memory history <item_id>
+agentic-co memory revise <item_id> --expected-version <n> [--title <t>] [--body <text>] [--tag <t>]...
+```
+
+Read the item first and pass the version you read. `revise` queues one
+`memory_revise` line; the hub refuses it if the item has moved on since.
 
 `--body-file -` reads the text from stdin. A refusal (class off, clean room,
 malformed field) prints its code; show it as written.

@@ -400,7 +400,7 @@ class JiraInboxAdapter:
     # -- tracked loops --------------------------------------------------------
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """Jira has no reply threads the ledger can follow (its loop key is the item
         ts, not the issue). Loops therefore only age out: a pair older than

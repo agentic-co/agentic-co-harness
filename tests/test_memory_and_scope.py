@@ -65,6 +65,17 @@ def make_plane(*, memory_on=True, conflicts=()):
                 if not memory_on:
                     return self._send(404, {"state": "refused", "code": "memory_disabled",
                                             "message": "shared memory is off on this hub"})
+                if target.path != "/memory/search" and target.path.startswith("/memory/"):
+                    item_id, _, tail = target.path[len("/memory/"):].partition("/")
+                    if item_id != "mem-1":
+                        return self._send(404, {"state": "refused", "code": "not_found",
+                                                "message": "no such memory item"})
+                    if tail == "history":
+                        return self._send(200, {"state": "accepted", "history": [
+                            {"item_id": item_id, "version": 1, "action": "create",
+                             "actor": "tester", "at": "2030-01-01T00:00:00+00:00"}]})
+                    return self._send(200, {"state": "accepted", "item": {
+                        **Plane.items[0], "version": 1, "body": "Retry once.", "kind": "lesson"}})
                 return self._send(200, {"state": "accepted", "items": Plane.items, "count": len(Plane.items)})
             if target.path == "/scope-claims":
                 return self._send(200, {"state": "accepted", "leaseUid": "lease_1",
