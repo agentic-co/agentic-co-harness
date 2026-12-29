@@ -82,3 +82,17 @@ def test_memory_reads_surface_an_unreachable_hub():
     for read in (memory.get, memory.history):
         with pytest.raises(HubUnreachable):
             read(client, "mem-1")
+
+
+def test_title_and_tag_limits_match_the_hubs(store):  # noqa: F811
+    b = box(store, CLASS_WORK, CLASS_KNOWLEDGE)
+    for over in (dict(title="t" * 201), dict(tags=["t"] * 21), dict(tags=["t" * 65])):
+        with pytest.raises(memory.MemoryInvalid):
+            memory.remember(b, **{**ITEM, **over})
+        with pytest.raises(memory.MemoryInvalid):
+            memory.revise(b, **CHANGE, **over)
+    assert not b.path.exists()
+    at_limit = dict(title="t" * 200, tags=["t" * 64] * 20)
+    memory.remember(b, **{**ITEM, **at_limit})
+    memory.revise(b, **CHANGE, **at_limit)
+    assert [line["payload"]["title"] for line in written(b)] == ["t" * 200] * 2

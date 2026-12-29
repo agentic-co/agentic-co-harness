@@ -79,13 +79,15 @@ def remember(
         payload: dict[str, Any] = {
             "label": dict(label),
             "layer": _text(layer, "layer", MAX_REF),
-            "title": _text(title, "title", MAX_REF),
+            "title": _text(title, "title", MAX_TITLE),
             "body": _text(body, "body", MAX_BODY),
             "provenance": _provenance(provenance),
         }
+        if tags is not None:
+            tags = _tags(tags)
     except ProposalInvalid as e:
         raise MemoryInvalid(e.args[0].split(": ", 1)[-1]) from None
-    optional = {"kind": kind, "tags": list(tags) if tags is not None else None,
+    optional = {"kind": kind, "tags": tags,
                 "applies_to": applies_to, "space": space}
     payload.update({k: v for k, v in optional.items() if v is not None})
     assert set(payload) <= set(MEMORY_CREATE_KEYS)
@@ -120,9 +122,7 @@ def revise(
         if kind is not None:
             payload["kind"] = _text(kind, "kind", MAX_KIND)
         if tags is not None:
-            if isinstance(tags, str) or len(tags) > MAX_TAGS:
-                raise MemoryInvalid(f"tags must be a list of at most {MAX_TAGS} strings")
-            payload["tags"] = [_text(t, "a tag", MAX_TAG) for t in tags]
+            payload["tags"] = _tags(tags)
         if applies_to is not None:
             payload["applies_to"] = applies_to
         if provenance is not None:
@@ -133,6 +133,12 @@ def revise(
         raise MemoryInvalid("nothing to revise; give at least one field")
     assert set(payload) <= set(MEMORY_REVISE_KEYS)
     return outbox.push("memory_revise", payload, agent_label=agent_label, attempt_id=attempt_id)
+
+
+def _tags(tags: Any) -> list[str]:
+    if isinstance(tags, str) or len(tags) > MAX_TAGS:
+        raise MemoryInvalid(f"tags must be a list of at most {MAX_TAGS} strings")
+    return [_text(t, "a tag", MAX_TAG) for t in tags]
 
 
 def _item_id(item_id: Any) -> str:
