@@ -154,6 +154,23 @@ recorded.
 
 Run `agentic-co <command> --help` before using a flag you have not seen here.
 
+## A login that needs an account environment (optional)
+
+The claude executor gives its child a cleaned environment: provider credentials in your
+shell do not reach it. If the login needs them (a cloud-provider account loaded by
+direnv, say), name the directory whose `.envrc` sets them up:
+
+```yaml
+executor:
+  account_workdir: ~/accounts/work   # relative paths are read from the node directory
+```
+
+Claude beads, their store-backed and planner forms, and bead chat replies then run as
+`direnv exec <account_workdir> claude ...`, in the same directory as before. `.envrc`
+must be allowed (`direnv allow`) and `direnv` on the cycle's `PATH`. The account supplies
+the credentials, so no unattended API key is added. A node with an `identity:` ignores
+this: its connections are the only source of credentials. Other executors are unchanged.
+
 ## Memory writes (optional)
 
 Writing a memory item to a hub (`agentic-co memory remember`, or `memory revise`

@@ -392,6 +392,34 @@ def lease_pathologies(tasks, now, attempt_threshold: int = LEASE_ATTEMPT_THRESHO
     }
 
 
+def _check_executor_account(config, info, warn) -> None:
+    """Whether the claude executor can load the account environment the node's feeds use."""
+    import shutil
+
+    from .feeds.profile import account_launcher, load_profile
+    from .inbox.handler import load_inbox_config
+
+    workdir = config.executor.account_workdir
+    if workdir:
+        if not account_launcher(workdir):
+            warn(f"executor.account_workdir {workdir} has no .envrc in it or above it, "
+                 f"so claude beads run without an account environment")
+        elif not shutil.which("direnv"):
+            warn("executor.account_workdir is set but direnv is not on PATH")
+        return
+    for block in (config.extension_settings or {}).values():
+        inboxes = block.get("inboxes") if isinstance(block, dict) else None
+        for path in inboxes if isinstance(inboxes, list) else []:
+            try:
+                account = load_profile(load_inbox_config(path).feed_profile).workdir
+            except Exception:  # noqa: BLE001 - a broken inbox is reported elsewhere
+                continue
+            if account_launcher(account):
+                info("feed profiles run under an account workdir but claude beads do not; "
+                     "set executor.account_workdir if they need that account's credentials")
+                return
+
+
 def collect(config_path: str) -> DoctorReport:
     """Run every check and return the classified report.
 
@@ -945,6 +973,9 @@ def collect(config_path: str) -> DoctorReport:
     # box-scout shape again, arriving over the network. The first --live
     # end-to-end run found it that way. Checked here, before a pull, because
     # the damage lands one cycle after the pull and the fix is in config.
+    _sec("executor.account")
+    _check_executor_account(config, _info, _warn)
+
     _sec("hub.executor_dispatchable")
     hub = getattr(config, "hub", None)
     if hub is not None and getattr(hub, "url", None):

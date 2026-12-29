@@ -42,6 +42,7 @@ from .children import (
 from .config import Config
 from .cost import record_run
 from .egress import EgressDenied, PolicyUnavailable, check_egress
+from .feeds.profile import account_launcher
 from .executor import (
     COMPLETION_MARKER,
     DEFAULT_MAX_TURNS,
@@ -424,8 +425,15 @@ def _format_thread(thread: list[dict]) -> str:
     return "\n".join(lines) if lines else "(no prior messages)"
 
 
+def _account_args(config) -> dict:
+    """`launcher=` for the claude executor when the node names an account workdir."""
+    workdir = getattr(getattr(config, "executor", None), "account_workdir", None)
+    launcher = account_launcher(workdir) if workdir else []
+    return {"launcher": launcher} if launcher else {}
+
+
 def answer_pending_chat(
-    beads: Beads, task: Task, tasks_path, routes_path: str | None = None
+    beads: Beads, task: Task, tasks_path, routes_path: str | None = None, config=None
 ) -> None:
     """Answer an unanswered human comment on `task` — and nothing else.
 
@@ -492,7 +500,7 @@ def answer_pending_chat(
     )
     timeout, max_turns = _resolve_budget(beads, task)
     with _attribution_for(tasks_path, task, "chat"):
-        exec_result = run_claude_task(prompt, timeout=timeout, max_turns=max_turns)
+        exec_result = run_claude_task(prompt, timeout=timeout, max_turns=max_turns, **_account_args(config))
     _record_cost(tasks_path, task, "claude", exec_result)
     if not exec_result.success:
         print(f"[chat] reply for {task.id} FAILED: {exec_result.error}")
@@ -1055,6 +1063,7 @@ class Orchestrator:
                     timeout=timeout,
                     max_turns=max_turns,
                     model=model,
+                    **_account_args(self.config),
                 )
             self._record_cost(task, 'claude', exec_result)
             if not exec_result.success:
@@ -1081,7 +1090,7 @@ class Orchestrator:
             workdir = task.metadata.get("workdir")
             with self._attribution(task, "cycle", model):
                 exec_result = run_claude_task(prompt, timeout=timeout, max_turns=max_turns,
-                                              model=model, cwd=workdir)
+                                              model=model, cwd=workdir, **_account_args(self.config))
             self._record_cost(task, 'claude', exec_result)
             if not exec_result.success:
                 print(f"[cycle] FAIL: claude subagent for {task.id}: {exec_result.error}")
@@ -1293,6 +1302,7 @@ class Orchestrator:
                 max_turns=max_turns,
                 model=model,
                 prompt=self._planner_prompt(task),
+                **_account_args(self.config),
             )
         self._record_cost(task, 'planner', exec_result)
         if not exec_result.success:
@@ -1589,6 +1599,7 @@ class Orchestrator:
             task,
             self.config.tasks_path,
             routes_path=self.config.egress.routes_path,
+            config=self.config,
         )
 
     def _execute_cycle_task(self, task: Task, now: datetime | None = None) -> bool:
