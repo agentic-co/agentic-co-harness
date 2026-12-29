@@ -40,7 +40,15 @@ extension_settings:
     timeout_s: 600
     ask_links: 6                   # links `ask` may open for one question
     wait_s: 30                     # how long `show --refresh` and `ask` wait for the drainer
+    model_workdir: ~/accounts/main # optional; see below
 ```
+
+The model runs under the same account environment as the feeds. `model_workdir`
+names the directory; without it, the `workdir` of the first inbox's feed profile
+is used. When that directory, or one above it, has an `.envrc`, the run is
+started through `direnv exec`; otherwise it uses the machine's own login. A
+failed run is reported as `model_failed: auth`, `timeout`, `exit_nonzero`,
+`truncated`, `not_launched` or `egress_denied`.
 
 Give paths in full: a relative one is read from the directory the command runs in.
 

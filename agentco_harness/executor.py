@@ -28,6 +28,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 from . import usage
 from .lifecycle import open_lifecycle
@@ -178,6 +179,10 @@ class ExecResult:
     # from "crashed" without parsing the error string.
     completion_marker: str | None = None
     idle_timeout_hit: bool = False
+    # Why a failed run failed, as one fixed word (auth | timeout | exit_nonzero |
+    # truncated | not_launched): safe to record where `error` is not, since that
+    # can quote the CLI's output. None on success or on a route that does not set it.
+    failure: str | None = None
 
 
 # What a child actually needs, rather than what the parent happens to hold.
@@ -404,6 +409,7 @@ def _identity_failure(e: Exception, started: float, label: str = "claude") -> "E
     return ExecResult(
         success=False, output="", exit_code=None, duration_seconds=time.monotonic() - started,
         error=f"{IDENTITY_UNAVAILABLE}: {e} — refusing to start the {label} subprocess",
+        failure="auth",
     )
 
 
@@ -898,6 +904,32 @@ def _run_proc(
     )
 
 
+_AUTH_FAILURE = re.compile(
+    r"(?:could not (?:load|resolve)|unable to (?:load|locate))[^\n]{0,40}credentials"
+    r"|credentials?[^\n]{0,40}(?:expired|not found|invalid|missing)"
+    r"|(?:sso session|security token|oauth session|oauth token)[^\n]{0,60}(?:expired|invalid)"
+    r"|invalid (?:x-)?api[- ]key|authentication[_ ](?:error|failed)|not logged in|please run /login",
+    re.IGNORECASE,
+)
+
+
+def _exit_category(stdout: str, stderr: str) -> str:
+    """`auth` or `exit_nonzero` for a non-zero exit, from what the CLI itself reported:
+    stderr, the envelope's API status, and its `result` only when it is an error message."""
+    said = [stderr]
+    try:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError):
+        data = None
+        said.append(stdout or "")
+    if isinstance(data, dict):
+        if str(data.get("api_error_status")) in ("401", "403"):
+            return "auth"
+        if data.get("is_error"):
+            said.append(str(data.get("result") or ""))
+    return "auth" if _AUTH_FAILURE.search("\n".join(said)) else "exit_nonzero"
+
+
 def _run_proc_inner(
     cmd: list[str],
     prompt: str,
@@ -948,6 +980,7 @@ def _run_proc_inner(
             success=False,
             output="",
             error=f"claude binary {claude_bin!r} not found on PATH — cannot execute task",
+            failure="not_launched",
             exit_code=None,
             duration_seconds=time.monotonic() - started,
         )
@@ -956,6 +989,7 @@ def _run_proc_inner(
             success=False,
             output=(e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""),
             error=f"{label} subagent timed out after {timeout}s (budget exhausted)",
+            failure="timeout",
             exit_code=None,
             duration_seconds=time.monotonic() - started,
         )
@@ -970,6 +1004,7 @@ def _run_proc_inner(
             success=False,
             output=proc.stdout,
             error=f"idle timeout after {idle_timeout_s}s — no output and no transcript activity",
+            failure="timeout",
             exit_code=None,
             duration_seconds=duration,
             idle_timeout_hit=True,
@@ -1031,6 +1066,7 @@ def _run_proc_inner(
             success=False,
             output=proc.stdout,
             error=error,
+            failure=_exit_category(proc.stdout, proc.stderr),
             exit_code=proc.returncode,
             duration_seconds=duration,
         )
@@ -1051,6 +1087,7 @@ def _run_proc_inner(
             success=False,
             output=proc.stdout,
             error="response truncated at max_tokens — split task or raise turn budget",
+            failure="truncated",
             exit_code=0,
             duration_seconds=duration,
             truncated=True,
@@ -1375,6 +1412,7 @@ def run_claude_text_only(
     claude_bin: str = "claude",
     model: str | None = None,
     cwd: str | None = None,
+    launcher: Sequence[str] = (),
 ) -> ExecResult:
     """`run_claude_task` for a prompt that carries untrusted text.
 
@@ -1382,9 +1420,18 @@ def run_claude_text_only(
     nothing the text says can make it read, write or send anything. The text is not kept
     either: no session is saved, and safe mode keeps the machine's hooks (which may log a
     prompt) out of a run that has no tool for them to guard. Managed policy still applies.
+
+    `launcher` is an argv prefix that loads an account environment (`account_launcher`).
+    The account then supplies the credentials, so the child is named by PATH as a feed run
+    names it and no unattended key is added to override them. An identity in force is
+    the only source of credentials, so it ignores the launcher.
     """
     cmd = [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS, *NO_RECORD_ARGS]
-    return _run_proc(cmd, prompt, timeout, claude_bin, cwd=cwd)
+    env = None
+    if launcher and not _identity_in_force():
+        cmd = [*launcher, claude_bin, *cmd[1:]]
+        env = _clean_env()
+    return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
 def _prime_block(config_path: str | Path | None) -> str:

@@ -28,6 +28,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from .. import memory, topics
 from ..clean_room import CleanRoomRefused, CleanRoomUnavailable
+from ..feeds.profile import account_launcher, load_profile
 from ..filelock import lock_exclusive, unlock
 from ..hub_client import HubRefusal, HubUnreachable, client_from_config
 from ..inbox.brief import _clean, _words, parse_ts, shares_verbatim_span
@@ -83,6 +84,7 @@ class Settings:
     timeout_s: int = 600
     ask_links: int = 6
     wait_s: int = 30  # how long `show --refresh` and `ask` wait for the drainer
+    model_workdir: str = ""  # whose account environment runs the model; default: the feeds'
 
 
 def settings(config: Any) -> Settings:
@@ -97,7 +99,8 @@ def settings(config: Any) -> Settings:
         raise topics.TopicError(f"{SETTINGS_KEY}.inboxes is a list of inbox config paths")
     values: dict[str, Any] = {"inboxes": tuple(str(p) for p in inboxes),
                               "meetings_dir": str(raw.get("meetings_dir") or ""),
-                              "model_tier": str(raw.get("model_tier") or "worker")}
+                              "model_tier": str(raw.get("model_tier") or "worker"),
+                              "model_workdir": str(raw.get("model_workdir") or "")}
     for key in ("link_limit", "lookback_days", "max_inputs", "timeout_s", "ask_links"):
         value = raw.get(key, getattr(Settings, key))
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
@@ -205,6 +208,37 @@ def merge_links(old_chunk: str, new: list[str], limit: int) -> list[str]:
 # -- the model ---------------------------------------------------------------------
 
 
+class ModelFailed(RuntimeError):
+    """A failed model run. Carries a fixed category and never any output."""
+
+    def __init__(self, category: str) -> None:
+        super().__init__("model run failed")
+        self.category = category
+
+
+def _failure_reason(e: Exception) -> str:
+    """`model_failed: <category>`: never a message, which may carry source text."""
+    from ..egress import EgressDenied, PolicyUnavailable
+
+    if isinstance(e, (EgressDenied, PolicyUnavailable)):
+        return "model_failed: egress_denied"
+    return f"model_failed: {e.category if isinstance(e, ModelFailed) else type(e).__name__}"
+
+
+def model_workdir(config: Any, st: Settings) -> str:
+    """The directory whose account environment the model runs under: the setting, else
+    the workdir of the feed profile of the first connected inbox that has one."""
+    if st.model_workdir:
+        return str(Path(st.model_workdir).expanduser())
+    for path in inbox_paths(config):
+        try:
+            workdir = load_profile(load_inbox_config(path).feed_profile).workdir
+        except Exception:  # noqa: BLE001 - the source is reported as not reached elsewhere
+            continue
+        return str(Path(workdir).expanduser())
+    return ""
+
+
 def default_model(config: Any, task_id: str, st: Settings) -> Callable[[str], str]:
     """One tool-less run through the executor, egress-checked and costed."""
 
@@ -217,14 +251,17 @@ def default_model(config: Any, task_id: str, st: Settings) -> Callable[[str], st
         check_egress("claude", {"data_class": "CONFIDENTIAL"}, routes_path=config.egress.routes_path,
                      store_dir=config.store_dir, supervised=False)
         model = config.tiers.model_for(st.model_tier)
+        workdir = model_workdir(config, st)
+        launcher = account_launcher(workdir) if workdir else []
         with attributed(bead_id=task_id, lane="topics", tasks_path=str(config.tasks_path),
                         data_class="CONFIDENTIAL", requested_model=model):
             res = run_claude_text_only(prompt, timeout=st.timeout_s, model=model,
-                                       cwd=str(topics.node_dir(config)))
+                                       cwd=workdir if launcher else str(topics.node_dir(config)),
+                                       launcher=launcher)
         record_run(config.tasks_path, task_id=task_id, agent="claude", exec_result=res,
                    data_class="CONFIDENTIAL", task_type=TASK_TYPE, requested_model=model)
         if not res.success:
-            raise RuntimeError("model run failed")  # its output may carry source text
+            raise ModelFailed(res.failure or "exit_nonzero")  # its output may carry source text
         return extract_result_text(res.output)
 
     return run
@@ -652,8 +689,8 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
             doc = parse_model(model(prompt))
         except ValueError:
             return done("failed", "model_output_invalid", count)
-        except Exception as e:  # noqa: BLE001 - e.g. EgressDenied; the type only, never text
-            return done("failed", f"model_failed: {type(e).__name__}", count)
+        except Exception as e:  # noqa: BLE001 - e.g. EgressDenied; a fixed word, never text
+            return done("failed", _failure_reason(e), count)
         sections = safe_sections(doc, texts)
     else:  # only what was reached changed: the model's sections stay as they are
         sections = {n: [ln[2:] for ln in record.sections.get(n, "").splitlines() if ln.startswith("- ")]
@@ -961,8 +998,8 @@ def ask(
     except (ValueError, KeyError, TypeError):
         answer.reason = "model_output_invalid"
         return answer
-    except Exception as e:  # noqa: BLE001 - the type only, never text
-        answer.reason = f"model_failed: {type(e).__name__}"
+    except Exception as e:  # noqa: BLE001 - a fixed word, never text
+        answer.reason = _failure_reason(e)
         return answer
     texts = [("strict", s["text"]) for s in followed]
     allowed = {own, *links}
