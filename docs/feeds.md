@@ -14,6 +14,20 @@ Code: `agentco_harness/feeds/` (`profile.py`, `preflight.py`, `runner.py`,
 `templates/*.yaml`). The Slack and Jira templates ship verified; the others (GitHub,
 Azure DevOps, Outlook, Teams) are headed UNVERIFIED until probed on a node.
 
+## The tool list is enforced
+
+`--allowedTools` only adds to what the machine's and the account's settings already
+allow. So every run also carries a `PreToolUse` hook that blocks any call whose tool
+is not in `allowed_tools`: inbox reads, labelling, thread reads and sweeps alike. A
+profile that must write (a draft, say) lists that one tool with its
+`write_allowed_ack`, and nothing else gets through.
+
+The hook also lets through what the CLI needs: `ToolSearch`, `StructuredOutput`, and
+`Read` of a listed tool's result that the CLI saved to a file because it was too
+large. Other built-ins (`Bash`, `Read`, `Grep`) are blocked. Other hooks run as
+before; the run forces `disableAllHooks` off, and no feed runs where managed settings
+turn hooks off.
+
 ## Adding a connection
 
 1. Copy `agentco_harness/feeds/templates/<kind>.yaml` somewhere outside the repo.

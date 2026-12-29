@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..executor import gate_settings, hooks_blocked
 from .preflight import PreflightFailure, default_run, preflight
 from .profile import FeedProfile, account_launcher, schema_json
 
@@ -36,14 +37,23 @@ class FeedFailure:
         return f"FEED RUN FAILED: {self.reason}" + (f" -- {self.detail}" if self.detail else "")
 
 
+#: Tools the CLI itself calls in a run: loading a deferred tool's definition, and
+#: returning the answer `--json-schema` asks for.
+CLI_TOOLS = ("StructuredOutput", "ToolSearch")
+
+
 def build_command(profile: FeedProfile) -> list[str]:
-    """argv for the run. The prompt is NOT in it; it goes on stdin."""
+    """argv for the run. The prompt is NOT in it; it goes on stdin.
+
+    `--allowedTools` only adds to what the machine's settings already allow, so a
+    PreToolUse gate blocks every call that is not on the profile's list."""
     return [
         *account_launcher(profile.workdir),
         "claude", "-p",
         "--no-session-persistence",  # what is read must not be kept in a transcript
         "--allowedTools", ",".join(profile.allowed_tools),
         "--disallowedTools", ",".join(profile.denied_tools),
+        "--settings", gate_settings([*profile.allowed_tools, *CLI_TOOLS], saved_results=True),
         "--output-format", "json",
         "--json-schema", schema_json(profile),
         "--max-turns", str(profile.max_turns),
@@ -142,6 +152,9 @@ def run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable = default_run,
 
 def _run_feed(profile: FeedProfile, prompt: str, run_cmd: Callable, do_preflight: bool,
               timeout: int) -> FeedResult | FeedFailure | PreflightFailure:
+    if hooks_blocked():
+        return FeedFailure("managed settings turn hooks off",
+                           "the run cannot be limited to its tool list")
     if do_preflight:
         pf = preflight(profile, run_cmd)
         if isinstance(pf, PreflightFailure):

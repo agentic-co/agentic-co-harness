@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping, Optional
 from .. import backends, egress, memory, topics
 from ..beads import Beads, TaskStatus
 from ..clean_room import CleanRoomUnavailable, check, list_path, load_lists
-from ..executor import extract_result_text, run_claude_read_only
+from ..executor import extract_result_text, hooks_blocked, run_claude_read_only
 from ..feeds.profile import _tokens, account_launcher, load_profile, write_verb_of
 from ..inbox.brief import _clean, _words, parse_ts
 from ..inbox.daily import _atomic_write, _read_json
@@ -36,8 +36,6 @@ READ_VERBS = ("get", "list", "read", "search")
 #: Denied by name as well as absent: nothing that runs, writes or delegates.
 DENIED_BUILTINS = ("Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Skill", "Task", "Write")
 WEB_TOOLS = ("WebFetch", "WebSearch")
-MANAGED_SETTINGS = (Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
-                    Path("/etc/claude-code/managed-settings.json"))
 SIMILAR = 0.8
 REFILE_AFTER = timedelta(hours=24)
 MAX_SENTENCE = 200
@@ -111,19 +109,6 @@ def _reads_only(tool: str, acked: Mapping) -> bool:
     return tool in acked and (_tokens(tool) or [""])[0] in READ_VERBS
 
 
-def _hooks_blocked() -> bool:
-    for path in MANAGED_SETTINGS:
-        if not path.exists():
-            continue
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if raw.get("disableAllHooks") or raw.get("allowManagedHooksOnly"):
-                return True
-        except (OSError, ValueError, AttributeError):
-            return True  # cannot tell, so cannot promise
-    return False
-
-
 def policy(config: Any) -> Policy:
     """The tools a prepared-action run gets: the read tools of the connected
     inboxes' feed profiles, and the web when the node says so."""
@@ -147,7 +132,7 @@ def policy(config: Any) -> Policy:
     refusal = ""
     if EXTENSION not in (config.extensions or []):
         refusal = f"add {EXTENSION} to `extensions:`, so the cycle can run the read-only executor"
-    elif _hooks_blocked():
+    elif hooks_blocked():
         refusal = "managed settings turn hooks off, so a read-only run cannot be enforced"
     elif not allowed and not web:
         refusal = "no connected inbox has a feed profile with read tools"

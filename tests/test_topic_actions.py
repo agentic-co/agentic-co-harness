@@ -225,7 +225,7 @@ def test_no_enforceable_policy_means_nothing_is_filed(tmp_path, monkeypatch, bre
     else:
         managed = tmp_path / "managed-settings.json"
         managed.write_text('{"allowManagedHooksOnly": true}')
-        monkeypatch.setattr(topic_actions, "MANAGED_SETTINGS", (managed,))
+        monkeypatch.setattr(executor, "MANAGED_SETTINGS", (managed,))
     result = run(node)
     assert not agent_beads(node) and reason in result.actions_error
     out = CliRunner().invoke(main, ["-c", str(node.config_path), "topic", "check"])
