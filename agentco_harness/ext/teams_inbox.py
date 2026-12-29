@@ -144,6 +144,7 @@ _PREAMBLE = (
     "If a tool reports a rate limit, return {\"items\": [], \"next_cursor\": null, "
     "\"error\": {\"type\": \"rate_limited\", \"retry_after\": <seconds>}}."
 )
+PARENT_PAGES = 2  # pages of top-level messages tried for a thread's first message
 
 
 class TeamsFetchError(RuntimeError):
@@ -337,6 +338,7 @@ class TeamsInboxAdapter:
         """
         out: list[InboxItem] = []
         expired: list[tuple[str, str]] = []
+        self.parents_missing: list[tuple[str, str]] = []
         now = Decimal(str(self._clock()))
         for cid, anchor in pairs:
             if parse_container(cid) is None:
@@ -369,17 +371,21 @@ class TeamsInboxAdapter:
             self._advance(cid, anchor, eff, items, None)
             if include_parent:
                 parent = self._parent(cid, anchor)
-                if parent is not None:
+                if parent is None:
+                    self.parents_missing.append((cid, anchor))
+                else:
                     items.insert(0, parent)
             out.extend(items)
         return out, expired
 
     def _parent(self, cid: str, anchor: str) -> InboxItem | None:
         """The channel message ``anchor``: replies do not include it, so the
-        top-level messages from just before its creation are read for it."""
+        top-level messages from just before its creation are read for it. No tool
+        reads one by id, and the list is ordered by activity, so only a few pages
+        are tried: None is "not found", which the caller reports."""
         floor = max(Decimal(0), _num(self._anchor_floor(anchor)) - 1)
         page: str | None = None
-        for _ in range(self._max_pages):
+        for _ in range(min(PARENT_PAGES, self._max_pages)):
             data = self._call(self._channel_prompt(cid, None, floor, page))
             for row in data["items"]:
                 if isinstance(row, dict) and row.get("id") == anchor:

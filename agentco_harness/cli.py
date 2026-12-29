@@ -4172,8 +4172,11 @@ def topic_ask_cmd(ctx, question, slug, as_json):
         if answer.more:
             click.echo(f"{answer.more} more")
         if answer.withheld:
-            click.echo(f"{answer.withheld} point(s) withheld because they quoted the source; "
-                       f"see the links  [{', '.join(answer.withheld_links)}]")
+            links = f"  [{', '.join(answer.withheld_links)}]" if answer.withheld_links else ""
+            click.echo(f"{answer.withheld} point(s) withheld (quoted the source, or cited no usable "
+                       f"link); see the links{links}")
+        if answer.owner_notes:
+            click.echo(f"owner notes (from the record, not sent to the model):\n{answer.owner_notes}")
         for line in answer.not_reached:
             click.echo(f"not reached: {line}")
         if answer.note:

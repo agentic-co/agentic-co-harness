@@ -125,6 +125,6 @@ def test_the_cli_closes_with_the_counts(tmp_path, monkeypatch, claims, more, wit
         more=more, withheld=withheld, withheld_links=["memory:mem-1"])
     monkeypatch.setattr(topic_memory, "ask", lambda *a, **k: answer)
     out = CliRunner().invoke(main, ["-c", str(node.config_path), "topic", "ask", "q"]).output
-    assert f"{withheld} point(s) withheld because they quoted the source; see the links  [memory:mem-1]" in out
+    assert f"{withheld} point(s) withheld (quoted the source, or cited no usable link); see the links  [memory:mem-1]" in out
     assert (f"{more} more" in out) == bool(more)
     assert topic_memory.WITHHELD not in out and "not in memory" not in out

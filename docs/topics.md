@@ -64,7 +64,10 @@ under `inboxes` (this one, `owed_replies`, any other). Connect one and it is rea
 from the next run on: chat, tickets, code hosts, mail. A thread or ticket is read
 whole through that inbox's feed profile. A source that cannot be read is named in
 the record under **Not reached** and in answers; its inputs wait, except where
-nothing can read its threads (mail, for one), where the inbox's paraphrase is used.
+nothing can read its threads (mail, for one) or a later read would fail the same way
+(a deleted thread, a ticket with no link), where the inbox's paraphrase is used.
+A Teams thread whose first message is not found on the channel's two newest
+pages is read without it, and listed.
 
 ## Ask
 
@@ -79,7 +82,9 @@ opened, read in memory only, and one tool-less model run answers with a link per
 claim and an "as of" time. A claim citing anything else is dropped. A claim is
 never cut short: past twenty the answer says how many more there are, and one
 that quotes a source is left out and counted, with its link. No matching
-topic is answered "not in memory". In code: `topic_memory.ask(config, question)`.
+topic is answered "not in memory". **Owner notes** are not sent to the model: the
+command prints them as they are, labelled, under the answer (`owner_notes` in
+`--json`). In code: `topic_memory.ask(config, question)`.
 
 ## Use
 
@@ -95,6 +100,11 @@ An update only queues a revision; the drainer publishes it, and the next run
 reads the receipt. Until then the topic is `in_flight` and nothing else is pushed
 for it. A refused revision (the record changed meanwhile, or the hub said no)
 keeps its inputs for the next run.
+
+`topic check` and the scheduled task fail while the last revision was refused or
+lost, until one is published. The same refusal twice in a row stops the topic for
+24 hours (`refused_twice`), so no model run is paid for one that will not be
+taken. After fixing the cause, delete `topics/<slug>.refusal.json` to retry now.
 
 As a ritual source ([the ritual settings](../asops/company-rituals/)):
 
@@ -127,6 +137,10 @@ allowlists is read for your messages, back to the last sweep (the first time,
 - anything in a container the topic does not list (a term or ticket match alone
   sweeps nothing);
 - your messages in Teams `chats`, which the adapter cannot read by sender.
+
+A sweep reads at most 30 pages per container (`adapter_options.max_pages` in the
+inbox config overrides it). One that stops there is listed as **sweep
+incomplete**, and the next day's sweep starts from the same point.
 
 Once a thread is matched by any message in it, it is read whole, your replies
 and the first message included.
