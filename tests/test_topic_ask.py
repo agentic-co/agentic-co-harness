@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from click.testing import CliRunner
 
 from agentco_harness.cli import main
@@ -52,7 +53,8 @@ def test_ask_follows_links_when_record_lacks_detail(tmp_path):
     ((label, ref),) = node.reader.calls
     assert label == "slack (inbox)" and (ref.container, ref.item_ts) == ("C0ALPHA", "1894600000.000100")
     assert PRICE in node.model.prompts[-1]
-    assert [c["claim"] for c in answer.claims] == ["A seat costs forty from April.", topic_memory.WITHHELD]
+    assert [c["claim"] for c in answer.claims] == ["A seat costs forty from April."]
+    assert answer.withheld == 1 and len(answer.withheld_links) == 1
     assert PRICE not in node.disk_text()
 
 
@@ -102,3 +104,27 @@ def test_ask_cli(tmp_path, monkeypatch):
         assert text in r.output
     r = CliRunner().invoke(main, ["-c", str(node.config_path), "topic", "ask", "who?", "--json"])
     assert json.loads(r.output)["claims"][0]["link"] == "memory:mem-1"
+
+
+def test_a_long_claim_is_printed_whole_and_extra_claims_are_counted(tmp_path):
+    long = " ".join(f"word{i}" for i in range(120)) + "."
+    claims = [{"claim": long, "link": "memory:mem-1"}]
+    claims += [{"claim": f"Point {i}.", "link": "memory:mem-1"} for i in range(topic_memory.MAX_CLAIMS + 1)]
+    node = node_with(tmp_path, *claims)
+    answer = node.ask("Who is the buyer at Vendor Alpha?")
+    assert answer.claims[0]["claim"] == long
+    assert (len(answer.claims), answer.more, answer.withheld) == (topic_memory.MAX_CLAIMS, 2, 0)
+
+
+@pytest.mark.parametrize("claims, more, withheld", [(["Fine."], 2, 1), ([], 0, 2)])
+def test_the_cli_closes_with_the_counts(tmp_path, monkeypatch, claims, more, withheld):
+    node = node_with(tmp_path)
+    answer = topic_memory.Answer(
+        "answered", "q", "2030-01-15T12:00:00+00:00", "vendor-alpha",
+        [{"claim": c, "link": "memory:mem-1"} for c in claims],
+        more=more, withheld=withheld, withheld_links=["memory:mem-1"])
+    monkeypatch.setattr(topic_memory, "ask", lambda *a, **k: answer)
+    out = CliRunner().invoke(main, ["-c", str(node.config_path), "topic", "ask", "q"]).output
+    assert f"{withheld} point(s) withheld because they quoted the source; see the links  [memory:mem-1]" in out
+    assert (f"{more} more" in out) == bool(more)
+    assert topic_memory.WITHHELD not in out and "not in memory" not in out

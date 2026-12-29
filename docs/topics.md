@@ -76,7 +76,9 @@ The topic is the one named, else the one whose title, terms or ticket keys the
 question uses, else the one the hub's memory search finds. The record is updated
 first. If it does not hold every word the question turns on, the newest links are
 opened, read in memory only, and one tool-less model run answers with a link per
-claim and an "as of" time. A claim citing anything else is dropped. No matching
+claim and an "as of" time. A claim citing anything else is dropped. A claim is
+never cut short: past twenty the answer says how many more there are, and one
+that quotes a source is left out and counted, with its link. No matching
 topic is answered "not in memory". In code: `topic_memory.ask(config, question)`.
 
 ## Use

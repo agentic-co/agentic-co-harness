@@ -4169,6 +4169,11 @@ def topic_ask_cmd(ctx, question, slug, as_json):
             click.echo(f"no answer: {answer.reason}")
         for c in answer.claims:
             click.echo(f"- {c['claim']}  [{c['link']}]")
+        if answer.more:
+            click.echo(f"{answer.more} more")
+        if answer.withheld:
+            click.echo(f"{answer.withheld} point(s) withheld because they quoted the source; "
+                       f"see the links  [{', '.join(answer.withheld_links)}]")
         for line in answer.not_reached:
             click.echo(f"not reached: {line}")
         if answer.note:

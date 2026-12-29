@@ -61,6 +61,7 @@ MAX_LINE_CHARS = 280
 MAX_STATE_CHARS = 1500
 MAX_ACTIONS = 20
 MAX_QUESTIONS = 15
+MAX_CLAIMS = 20
 MAX_SOURCE_CHARS = 60_000
 #: A strict-retention message this long may not reappear whole, even under the
 #: verbatim-span limit.
@@ -834,6 +835,9 @@ class Answer:
     reason: str = ""
     note: str = ""  # where this run's own revision stands, when not on the hub
     record_updated_at: str = ""
+    more: int = 0  # claims past the cap
+    withheld: int = 0  # claims left out because they quoted a source
+    withheld_links: list = dataclasses.field(default_factory=list)
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -1046,13 +1050,20 @@ def ask(
         return answer
     texts = [("strict", s["text"]) for s in followed]
     allowed = {own, *links}
-    for row in rows[:MAX_ACTIONS]:
+    for row in rows:
         if isinstance(row, dict) and isinstance(row.get("claim"), str) and row.get("link") in allowed:
-            claim = _clean(row["claim"], MAX_LINE_CHARS)
+            claim = _clean(row["claim"], len(row["claim"]))  # whole: the cap is on their number
+            if not claim or claim == WITHHELD:
+                continue
             if any(shares_verbatim_span(claim, t) for _, t in texts):
-                claim = WITHHELD
-            answer.claims.append({"claim": claim, "link": row["link"]})
-    answer.status = "answered" if answer.claims else "not_in_memory"
+                answer.withheld += 1
+                if row["link"] not in answer.withheld_links:
+                    answer.withheld_links.append(row["link"])
+            elif len(answer.claims) < MAX_CLAIMS:
+                answer.claims.append({"claim": claim, "link": row["link"]})
+            else:
+                answer.more += 1
+    answer.status = "answered" if answer.claims or answer.withheld else "not_in_memory"
     return answer
 
 
