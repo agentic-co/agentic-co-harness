@@ -4221,6 +4221,10 @@ def topic_check_cmd(ctx):
 
     config, listed = _topics(ctx)
     problems = topic_memory.last_failures(config)
+    if topic_memory.settings(config).agent_actions:
+        refusal = topic_actions.policy(config).refusal
+        if refusal:
+            problems.append(f"agent actions cannot be filed: {refusal}")
     for p in problems:
         click.echo(p)
     for topic in listed:

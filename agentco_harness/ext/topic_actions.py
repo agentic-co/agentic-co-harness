@@ -4,7 +4,8 @@ Off unless `extension_settings.topic_memory.agent_actions` is true. Each open
 action the node's owner holds is classified by one tool-less model run as
 `prepare` (research, find, summarise, draft) or `owner_only`; anything but a
 clean `prepare` is `owner_only`. A `prepare` action becomes one agent bead,
-keyed on the topic and the action's words. A finished bead's answer is written
+keyed on the topic and the action's words. The bead is run here, by the
+`topic-reader` executor, which can read and nothing else. A finished answer is written
 to `topics/prepared/<slug>/<bead id>.md` and gets one line in the record.
 """
 
@@ -13,19 +14,31 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
-from .. import memory, topics
+from .. import backends, egress, memory, topics
 from ..beads import Beads, TaskStatus
 from ..clean_room import CleanRoomUnavailable, check, list_path, load_lists
-from ..executor import extract_result_text
+from ..executor import extract_result_text, run_claude_read_only
+from ..feeds.profile import _tokens, account_launcher, load_profile, write_verb_of
 from ..inbox.brief import _clean, _words, parse_ts
 from ..inbox.daily import _atomic_write, _read_json
 
 PREPARED = "Prepared for you"
-AGENT = "claude"  # the built-in executor, under the node's own tool policy
+#: Its own executor name, so a node that has not loaded this module cannot run the
+#: bead at all, with more tools or otherwise.
+AGENT = "topic-reader"
+EXTENSION = "agentco_harness.ext.topic_memory"
+READ_VERBS = ("get", "list", "read", "search")
+#: Denied by name as well as absent: nothing that runs, writes or delegates.
+DENIED_BUILTINS = ("Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Skill", "Task", "Write")
+WEB_TOOLS = ("WebFetch", "WebSearch")
+MANAGED_SETTINGS = (Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
+                    Path("/etc/claude-code/managed-settings.json"))
+SIMILAR = 0.8
 REFILE_AFTER = timedelta(hours=24)
 MAX_SENTENCE = 200
 MAX_LINKS = 8
@@ -51,9 +64,137 @@ def classify(action: str, title: str, model: Callable[[str], str]) -> str:
     return "prepare" if doc == {"class": "prepare"} else "owner_only"
 
 
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+          r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_DATES = re.compile(
+    r"\(since [^()]*\)|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"
+    rf"|\b{_MONTH}\.? {_DAY}(?:,? \d{{4}})?\b|\b{_DAY} {_MONTH}(?: \d{{4}})?\b"
+    r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b")
+
+
+def normalise(action: str) -> str:
+    """The action's words: lower-case, without dates or punctuation."""
+    text = _DATES.sub(" ", " ".join(action.lower().split()))
+    return " ".join(re.sub(r"[\W_]+", " ", text).split())
+
+
 def action_hash(action: str) -> str:
-    words = " ".join(action.casefold().split()).rstrip(".!?")
-    return hashlib.sha256(words.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(normalise(action).encode("utf-8")).hexdigest()[:16]
+
+
+def similar(a: str, b: str) -> bool:
+    """One action reworded: most words shared, and every number the same (two
+    tickets or versions are two actions)."""
+    x, y = set(normalise(a).split()), set(normalise(b).split())
+    if {w for w in x if any(c.isdigit() for c in w)} != {w for w in y if any(c.isdigit() for c in w)}:
+        return False
+    return bool(x | y) and len(x & y) / len(x | y) >= SIMILAR
+
+
+# -- the policy -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Policy:
+    allowed: tuple[str, ...] = ()
+    denied: tuple[str, ...] = ()
+    builtins: tuple[str, ...] = ()
+    refusal: str = ""  # why this node cannot enforce it; nothing is filed then
+
+
+def _reads_only(tool: str, acked: Mapping) -> bool:
+    """A feed lets a tool that looks like a write through with a reason. Here the
+    reason is not enough: its name must also say it reads."""
+    if write_verb_of(tool) is None:
+        return True
+    return tool in acked and (_tokens(tool) or [""])[0] in READ_VERBS
+
+
+def _hooks_blocked() -> bool:
+    for path in MANAGED_SETTINGS:
+        if not path.exists():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if raw.get("disableAllHooks") or raw.get("allowManagedHooksOnly"):
+                return True
+        except (OSError, ValueError, AttributeError):
+            return True  # cannot tell, so cannot promise
+    return False
+
+
+def policy(config: Any) -> Policy:
+    """The tools a prepared-action run gets: the read tools of the connected
+    inboxes' feed profiles, and the web when the node says so."""
+    from . import topic_memory
+
+    st = topic_memory.settings(config)
+    allowed: set[str] = set()
+    denied: set[str] = set(DENIED_BUILTINS)
+    for source in topic_memory.connected(config):
+        if source.inbox is None:
+            continue
+        try:
+            profile = load_profile(source.inbox.feed_profile)
+        except Exception:  # noqa: BLE001 - that inbox lends no tools
+            continue
+        allowed |= {t for t in profile.allowed_tools if _reads_only(t, profile.write_allowed_ack)}
+        denied |= set(profile.denied_tools)
+    allowed -= denied
+    web = WEB_TOOLS if st.agent_web else ()
+    denied |= set(WEB_TOOLS) - set(web)
+    refusal = ""
+    if EXTENSION not in (config.extensions or []):
+        refusal = f"add {EXTENSION} to `extensions:`, so the cycle can run the read-only executor"
+    elif _hooks_blocked():
+        refusal = "managed settings turn hooks off, so a read-only run cannot be enforced"
+    elif not allowed and not web:
+        refusal = "no connected inbox has a feed profile with read tools"
+    return Policy(tuple(sorted(allowed)), tuple(sorted(denied)), ("ToolSearch", *web), refusal)
+
+
+# -- the run ------------------------------------------------------------------------------
+
+
+def execute(orch: Any, task: Any) -> bool:
+    """The `topic-reader` executor. A failure is reported on the bead and nothing
+    else: no RCA bead, which would carry these words to an agent with more tools."""
+    from . import topic_memory
+
+    attempt = orch._claim(task, AGENT)
+    if attempt is None:
+        return False
+
+    def fail(reason: str) -> bool:
+        orch.beads.report_result(task.id, attempt, TaskStatus.FAILED, result=reason)
+        return False
+
+    try:
+        config = orch.config
+        rules = policy(config)
+        if rules.refusal:
+            return fail(f"not run: {rules.refusal}")
+        st = topic_memory.settings(config)
+        workdir = topic_memory.model_workdir(config, st)
+        launcher = account_launcher(workdir) if workdir else []
+        timeout, max_turns = orch._resolve_budget(task)
+        model = orch._resolve_model(task)
+        with orch._attribution(task, "cycle", model):
+            res = run_claude_read_only(
+                f"{task.title}\n\n{task.description}", rules.allowed, rules.denied,
+                builtins=rules.builtins, timeout=timeout, max_turns=max_turns, model=model,
+                cwd=workdir if launcher else str(topics.node_dir(config)), launcher=launcher)
+        orch._record_cost(task, "claude", res)
+        if not res.success:
+            return fail(f"model_failed: {res.failure or 'exit_nonzero'}")
+        orch.beads.report_result(task.id, attempt, TaskStatus.DONE, result=res.output)
+        return True
+    except Exception as e:  # noqa: BLE001 - the type only, never text
+        return fail(f"failed: {type(e).__name__}")
+
+
+# -- state ----------------------------------------------------------------------------------
 
 
 def _state_path(config: Any, slug: str) -> Path:
@@ -172,6 +313,9 @@ def act(config: Any, topic: topics.Topic, *, task_id: str = "topic-actions", now
     if not st.agent_actions:
         return 0
     now = now or datetime.now(timezone.utc)
+    rules = policy(config)
+    if rules.refusal:
+        raise topics.TopicError(rules.refusal)
     try:
         lists = _clean_room(config)
     except CleanRoomUnavailable:
@@ -200,6 +344,11 @@ def act(config: Any, topic: topics.Topic, *, task_id: str = "topic-actions", now
         if check(action, lists):
             continue
         digest = action_hash(action)
+        if digest not in state:  # the same action, worded again by a later update
+            since = (now - timedelta(days=st.lookback_days)).isoformat()
+            digest = next((key for key, row in state.items() if row.get("bead")
+                           and str(row.get("filed_at", "")) >= since and similar(action, row.get("action", ""))),
+                          digest)
         row = state.get(digest)
         if row is None:
             row = state[digest] = {"class": classify(action, topic.title, model), "action": action}
@@ -249,3 +398,6 @@ def notes(config: Any, topic: topics.Topic) -> list[str]:
         if bead is not None and bead.status == TaskStatus.DONE and not row.get("line"):
             out.append(f"{topic.slug}: bead {bead.id} is done, no result attached yet")
     return out
+
+
+backends.register_executor_backend(AGENT, execute, route=egress.AGENT_ROUTE["claude"])

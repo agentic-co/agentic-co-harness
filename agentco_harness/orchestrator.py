@@ -449,6 +449,10 @@ def answer_pending_chat(
     task = claimed
 
     print(f"[chat] answering pending chat on {task.id}")
+    if task.assigned_agent == "topic-reader":
+        # Its description was derived from messages, and a chat answer has tools.
+        _append_chat_reply(beads, task, "[chat is not answered on a prepared-action bead]")
+        return
     try:
         data_class, route = check_egress(
             "claude",
@@ -2417,7 +2421,8 @@ class Orchestrator:
             )
             return False
 
-        if self._external_agent(task.assigned_agent):
+        # `topic-reader` beads run only from the cycle, through their read-only backend.
+        if task.assigned_agent == "topic-reader" or self._external_agent(task.assigned_agent):
             print(
                 f"[work] Task {task.id} is assigned to externally-executed agent "
                 f"'{task.assigned_agent}' — leaving pending for its out-of-band worker"

@@ -100,6 +100,7 @@ class Settings:
     agent_actions: bool = False  # file agent beads for the owner's open actions
     agent_actions_per_day: int = 2  # new beads per topic per day
     owner_names: tuple[str, ...] = ()  # besides the inboxes' own users
+    agent_web: bool = False  # let a prepared action search and fetch the web
 
 
 def settings(config: Any) -> Settings:
@@ -125,13 +126,13 @@ def settings(config: Any) -> Settings:
     wait = raw.get("wait_s", Settings.wait_s)
     if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
         raise topics.TopicError(f"{SETTINGS_KEY}.wait_s must be 0 or more seconds")
-    enabled = raw.get("agent_actions", False)
-    if not isinstance(enabled, bool):
-        raise topics.TopicError(f"{SETTINGS_KEY}.agent_actions must be true or false")
+    enabled, web = raw.get("agent_actions", False), raw.get("agent_web", False)
+    if not isinstance(enabled, bool) or not isinstance(web, bool):
+        raise topics.TopicError(f"{SETTINGS_KEY}.agent_actions and agent_web must be true or false")
     owners = raw.get("owner_names") or []
     if not isinstance(owners, list) or not all(isinstance(n, str) for n in owners):
         raise topics.TopicError(f"{SETTINGS_KEY}.owner_names is a list of names")
-    return Settings(**values, wait_s=wait, agent_actions=enabled, owner_names=tuple(owners))
+    return Settings(**values, wait_s=wait, agent_actions=enabled, agent_web=web, owner_names=tuple(owners))
 
 
 def configured_topics(config: Any) -> list[topics.Topic]:
@@ -850,7 +851,8 @@ def _with_actions(config: Any, topic: topics.Topic, result: Result, kw: Mapping[
     try:
         return dataclasses.replace(result, actions_filed=topic_actions.act(config, topic, **passed))
     except Exception as e:  # noqa: BLE001 - a fixed word, never text
-        return dataclasses.replace(result, actions_error=type(e).__name__)
+        why = str(e) if isinstance(e, topics.TopicError) else type(e).__name__  # our own words only
+        return dataclasses.replace(result, actions_error=why)
 
 
 def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:
