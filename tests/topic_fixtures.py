@@ -10,7 +10,6 @@ import yaml
 from agentco_harness import topics
 from agentco_harness.config import Config
 from agentco_harness.ext import topic_memory
-from agentco_harness.inbox.model import InboxItem
 
 NOW = datetime(2030, 1, 15, 12, 0, tzinfo=timezone.utc)
 THREAD_TEXT = "we will send the signed order form to Vendor Alpha before the end of this week"
@@ -45,23 +44,20 @@ class Model:
         return json.dumps(self.answer)
 
 
-class Adapter:
+class Reader:
+    """Stands for the feed behind every connected source."""
+
     def __init__(self):
         self.calls = []
         self.error = False
         self.texts = [("U1", THREAD_TEXT), ("UOWNER", "ok, on it")]
 
-    def containers(self, allowlist):
-        return []
-
-    def fetch_threads(self, pairs):
-        self.calls.append(pairs)
+    def __call__(self, source, ref, now):
+        self.calls.append((source.label, ref))
         if self.error:
             raise RuntimeError("read failed")
-        cid, anchor = pairs[0]
-        return [InboxItem(source="slack", container_id=cid, container_kind="thread", author=who,
-                          ts=f"1894{n}.000100", text=text, retention="strict")
-                for n, (who, text) in enumerate(self.texts)], []
+        return [{"who": who, "ts": f"1894{n}.000100", "text": text}
+                for n, (who, text) in enumerate(self.texts)]
 
 
 class Node:
@@ -71,6 +67,7 @@ class Node:
         self.meetings = root / "meetings"
         self.meetings.mkdir(exist_ok=True)
         self.state.mkdir(exist_ok=True)
+        (self.state / "day-2030-01-15.json").write_text(json.dumps({"entries": {}}))
         inbox = root / "inbox.yaml"
         inbox.write_text(yaml.safe_dump({
             "source": "slack", "user_id": "UOWNER", "allowlist": ["C0ALPHA"], "feed_profile": "profile.yaml",
@@ -89,7 +86,7 @@ class Node:
             "schemaVersion": 1, "internal_names": ["Quillfeather"], "never_leave": [],
             "people": [], "internal_domains": []}))
         (root / "topics.yaml").write_text(yaml.safe_dump({"topics": topic_rows or [TOPIC]}))
-        self.hub, self.model, self.adapter = Hub(), Model(), Adapter()
+        self.hub, self.model, self.reader = Hub(), Model(), Reader()
 
     @property
     def config(self):
@@ -116,6 +113,10 @@ class Node:
                 {"sections": [{"heading": "Notes", "content": summary}]}))
         return folder
 
+    def ask(self, question, slug=None, **kw):
+        return topic_memory.ask(self.config, question, slug, now=NOW, model=self.model,
+                                client=self.hub, reader=self.reader, **kw)
+
     def topic(self):
         return topics.load_topics(self.root / "topics.yaml")[0]
 
@@ -123,7 +124,7 @@ class Node:
         kw.setdefault("now", NOW)
         return topic_memory.update_topic(
             self.config, self.topic(), model=self.model, client=self.hub,
-            adapter_for=lambda inbox, now: self.adapter, **kw)
+            reader=self.reader, **kw)
 
     def lines(self):
         p = self.root / "outbox.jsonl"

@@ -51,7 +51,7 @@ def test_no_verbatim_span_or_strict_text_in_the_record_or_on_disk(tmp_path):
     node = Node(tmp_path)
     node.entry(1)
     node.meeting("review", summary=MEETING_TEXT)
-    node.adapter.texts = [("U1", THREAD_TEXT), ("U2", SHORT)]
+    node.reader.texts = [("U1", THREAD_TEXT), ("U2", SHORT)]
     node.model.answer = {
         "state": f"Sam said {THREAD_TEXT}",
         "open_actions": [{"owner": "Sam", "what": MEETING_TEXT, "since": ""}],

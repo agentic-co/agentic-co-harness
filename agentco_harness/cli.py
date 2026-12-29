@@ -4142,6 +4142,39 @@ def topic_update_cmd(ctx, slug, every, as_json):
         ctx.exit(1)
 
 
+@topic_group.command("ask")
+@click.argument("question")
+@click.option("--topic", "slug", default=None, help="Ask one topic; otherwise the question picks it.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def topic_ask_cmd(ctx, question, slug, as_json):
+    """Answer a question from a topic record, with a link per claim."""
+    from . import topics as topics_mod
+    from .ext import topic_memory
+
+    config, _listed = _topics(ctx)
+    try:
+        answer = topic_memory.ask(config, question, slug)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+    if as_json:
+        click.echo(json.dumps(answer.to_dict()))
+    else:
+        if answer.status == "not_in_memory":
+            click.echo("not in memory")
+        elif answer.status == "failed":
+            click.echo(f"no answer: {answer.reason}")
+        for c in answer.claims:
+            click.echo(f"- {c['claim']}  [{c['link']}]")
+        for line in answer.not_reached:
+            click.echo(f"not reached: {line}")
+        if answer.reason and answer.status != "failed":
+            click.echo(f"note: {answer.reason}")
+        click.echo(f"as of {answer.as_of}" + (f" (topic {answer.topic})" if answer.topic else ""))
+    if answer.status == "failed":
+        ctx.exit(1)
+
+
 @topic_group.command("check")
 @click.pass_context
 def topic_check_cmd(ctx):

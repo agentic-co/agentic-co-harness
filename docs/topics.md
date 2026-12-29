@@ -31,13 +31,14 @@ topics:
 extensions: [agentco_harness.ext.topic_memory]
 extension_settings:
   topic_memory:
-    inboxes: [inbox-slack.yaml]    # inbox triage configs; their day logs are read
+    inboxes: [inbox-slack.yaml]    # inbox triage configs; see "Sources" below
     meetings_dir: meetings         # optional
     link_limit: 40                 # links kept per section
     lookback_days: 14              # how far back day logs are read
     max_inputs: 60                 # per topic per run; the rest wait
     model_tier: worker
     timeout_s: 600
+    ask_links: 6                   # links `ask` may open for one question
 ```
 
 Give paths in full: a relative one is read from the directory the command runs in.
@@ -46,6 +47,28 @@ Give paths in full: a relative one is read from the directory the command runs i
 `meeting.json` (a `title`, optionally a start time) and `summary.json` (any
 shape; its text is read). A folder with no summary yet is looked at again. Nothing
 outside the folder is opened, so put only this company's meetings in it.
+
+## Sources
+
+The sources are every inbox config that any `extension_settings` section lists
+under `inboxes` (this one, `owed_replies`, any other). Connect one and it is read
+from the next run on: chat, tickets, code hosts, mail. A thread or ticket is read
+whole through that inbox's feed profile. A source that cannot be read is named in
+the record under **Not reached** and in answers; its inputs wait, except where
+nothing can read its threads (mail, for one), where the inbox's paraphrase is used.
+
+## Ask
+
+```sh
+agentic-co topic ask "what seat price did Vendor Alpha give?" [--topic vendor-alpha] [--json]
+```
+
+The topic is the one named, else the one whose title, terms or ticket keys the
+question uses, else the one the hub's memory search finds. The record is updated
+first. If it does not hold every word the question turns on, the newest links are
+opened, read in memory only, and one tool-less model run answers with a link per
+claim and an "as of" time. A claim citing anything else is dropped. No matching
+topic is answered "not in memory". In code: `topic_memory.ask(config, question)`.
 
 ## Use
 
@@ -82,9 +105,8 @@ record under 20,000 characters the oldest links go first.
 ## Limits
 
 - Inputs come from the inbox's day logs, so only messages the triage saw start an
-  update. Your own messages are read when they are replies in a matched thread.
-- A thread's replies are fetched only in containers the inbox allowlists. The
-  message that started a thread is known by the inbox's paraphrase only.
+  update. Your own messages are read as part of a matched thread.
+- Threads are read only in containers the inbox allowlists.
 - The record holds permalinks. A clean-room list that names your chat host under
   `internal_domains` refuses the whole revision (`clean_room_refused`).
 - Message and meeting text is held in memory and never written. A model line that

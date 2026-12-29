@@ -116,6 +116,12 @@ def load_topics(path: str | Path) -> list[Topic]:
 # -- inputs -------------------------------------------------------------------------
 
 
+def has_day_log(state_dir: Path, now: datetime, lookback_days: int) -> bool:
+    """Whether the inbox has run at all inside the lookback window."""
+    oldest = DayLog(state_dir, now - timedelta(days=lookback_days)).path.name
+    return any(p.name >= oldest for p in Path(state_dir).glob("day-*.json"))
+
+
 def day_entries(state_dir: Path, now: datetime, lookback_days: int) -> list[dict]:
     """Entries of the inbox's `day-*.json` files from the last `lookback_days`."""
     oldest = DayLog(state_dir, now - timedelta(days=lookback_days)).path.name
@@ -199,6 +205,34 @@ def read_meetings(meetings_dir: str | Path) -> list[Meeting]:
             date=stamp.strftime("%Y-%m-%d"), text=text,
         ))
     return out
+
+
+# -- finding a topic for a question ------------------------------------------------
+
+_STOP = frozenset("""about after again against also been before being between could does doing done
+from have having here into just latest more most news only other over said should since some status
+such than that their them then there these they this those through today under update updates very
+was were what when where which while will with would your there's what's""".split())
+
+
+def question_words(question: str) -> list[str]:
+    """The words of a question that could name what it is about."""
+    words = re.findall(r"[\w-]+", question.lower())
+    return list(dict.fromkeys(w for w in words if len(w) >= 3 and w not in _STOP
+                              and w not in ("the", "and", "are", "any", "did", "for", "how", "who",
+                                            "why", "our", "you", "can", "has", "its", "not", "now")))
+
+
+def match_question(listed: list[Topic], question: str) -> Optional[Topic]:
+    """The topic whose title, terms or ticket keys the question names, or None."""
+    def score(t: Topic) -> int:
+        named = [t.title, t.slug.replace("-", " "), *t.terms]
+        hits = sum(1 for n in set(map(str.lower, named))
+                   if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", question, re.IGNORECASE))
+        return hits + len(t.tickets_in(question))
+
+    best = max(listed, key=score, default=None)
+    return best if best is not None and score(best) else None
 
 
 # -- state --------------------------------------------------------------------------
