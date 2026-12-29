@@ -69,6 +69,36 @@ nothing can read its threads (mail, for one) or a later read would fail the same
 A Teams thread whose first message is not found on the channel's two newest
 pages is read without it, and listed.
 
+## Proposals
+
+```sh
+agentic-co topic proposals          # recurring subjects with no topic yet
+agentic-co topic accept <slug>      # create its record and list it
+agentic-co topic dismiss <slug>     # never propose it again
+```
+
+Inbox day-log entries of the last `lookback_days` that no listed topic matches
+are grouped by ticket prefix, then by container. A group of at least
+`min_entries` over at least `min_days` days is written to
+`topics/proposals.json` with its match rule, the words that recur in the inbox's
+paraphrases, and three links. The words are for you to read; the match rule is
+the prefix or the container only. Direct messages and the Teams `chats` container
+are not proposed. The scheduled task refreshes the file.
+
+```yaml
+extension_settings:
+  topic_proposals:
+    owner: <label owner>      # required to accept: who the new record belongs to
+    level: internal
+    layer: shared
+    min_entries: 3
+    min_days: 2
+```
+
+`accept` queues the record (`memory_create`). The hub names it, so the topic is
+added to `topics.yaml` once the drainer has published it: at once if that happens
+within `wait_s`, else on the next `topic proposals` or scheduled run.
+
 ## Ask
 
 ```sh
