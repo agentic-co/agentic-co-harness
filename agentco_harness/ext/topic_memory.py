@@ -1159,6 +1159,9 @@ def handle(orch: Any, task: Any, now: datetime) -> bool:
     attempt = orch._claim(task, "topics")
     if attempt is None:
         return False
+    from . import topic_proposals
+
+    topic_proposals.refresh_quietly(orch.config, now)
     try:
         results = update(orch.config, (task.metadata or {}).get("topic"), task_id=task.id, now=now)
     except Exception as e:  # noqa: BLE001 - fail the bead visibly
