@@ -4250,16 +4250,48 @@ def topic_ask_cmd(ctx, question, slug, as_json):
         ctx.exit(1)
 
 
+@topic_group.command("actions")
+@click.argument("slug")
+@click.pass_context
+def topic_actions_cmd(ctx, slug):
+    """File agent beads for the owner's open actions that an agent can prepare."""
+    from . import topics as topics_mod
+    from .ext import topic_actions, topic_memory
+
+    config, listed = _topics(ctx)
+    topic = _topic(listed, slug)
+    if not topic_memory.settings(config).agent_actions:
+        raise click.ClickException("off: set extension_settings.topic_memory.agent_actions: true")
+    try:
+        click.echo(f"{topic_actions.act(config, topic)} bead(s) filed")
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+    ready = len(topic_actions.harvest(config, topic))
+    if ready:
+        click.echo(f"{ready} prepared result(s); the record shows them after the next update")
+    for line in [*topic_actions.problems(config, topic), *topic_actions.notes(config, topic)]:
+        click.echo(line)
+
+
 @topic_group.command("check")
 @click.pass_context
 def topic_check_cmd(ctx):
     """Exit 1 unless every listed topic's last update ran without failing."""
     from .ext import topic_memory
 
-    config, _listed = _topics(ctx)
+    from .ext import topic_actions
+
+    config, listed = _topics(ctx)
     problems = topic_memory.last_failures(config)
+    if topic_memory.settings(config).agent_actions:
+        refusal = topic_actions.policy(config).refusal
+        if refusal:
+            problems.append(f"agent actions cannot be filed: {refusal}")
     for p in problems:
         click.echo(p)
+    for topic in listed:
+        for line in topic_actions.notes(config, topic):
+            click.echo(line)
     if problems:
         ctx.exit(1)
     click.echo("ok")

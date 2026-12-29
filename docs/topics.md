@@ -153,6 +153,72 @@ exactly and are not sent to the model. `People` is kept too. The model writes on
 `State`, `Open actions` and `Open questions`; code writes the links. To keep the
 record under 20,000 characters the oldest links go first.
 
+## Agent actions
+
+Off unless switched on:
+
+```yaml
+extension_settings:
+  topic_memory:
+    agent_actions: true
+    agent_actions_per_day: 2       # new beads per topic per day
+    owner_names: [Sam]             # optional, besides the inboxes' own users
+    agent_web: false               # optional: web search and fetch
+```
+
+After an update, and on `agentic-co topic actions <slug>`, each open action held
+by the node's owner is sorted by one tool-less model run into `prepare`
+(research, find a document, summarise, draft) or `owner_only` (decide, send,
+approve, attend, anything touching production, money or other people). Anything
+but a clean `prepare` is `owner_only`, and so is an action holding a web
+address. The owner is matched by exact name, ignoring case: `owner_names`, the
+node's `hub.human`, and each inbox's `user_id` and `user_name`.
+
+A `prepare` action becomes one bead for the `topic-reader` executor, which the
+cycle provides when `agentco_harness.ext.topic_memory` is under `extensions:`.
+The bead holds the action, the topic, the record's item id and the record's
+links, and asks for at most 400 words with a source link per claim. The run's
+text output is stored on the bead by the code; the agent writes nothing.
+
+### What the prepared-action agent can and cannot reach
+
+The action was derived from messages, so the limit is enforced, not asked for.
+
+- **It can** call the tools in `allowed_tools` of each connected inbox's feed
+  profile, less any whose name looks like a write (a `write_allowed_ack` counts
+  only for a name that starts with get, list, read or search) and any a profile
+  denies. These read everything that account can see, not only this topic's
+  channels, tickets or repositories. It can also load tool definitions
+  (`ToolSearch`), and search and fetch the web when `agent_web: true`.
+- **It cannot** run a shell, read or write local files, start other agents, use
+  skills, or call any other tool, including one the machine's settings allow: a
+  `PreToolUse` hook blocks every name outside the list. `@path` mentions in the
+  action are defused. `work` and `topic ask` do not run these beads, chat on
+  them is not answered, and a failed run opens no follow-up bead.
+- **`agent_web` is a way out.** A fetched address can carry what the run has
+  read to any server. Leave it off unless that is acceptable.
+- **It trusts the profile.** A tool that changes something under a name that
+  reads like a lookup would be allowed if a feed profile lists it.
+- **What it reads** is not saved as a session (`--no-session-persistence`). Hooks
+  configured on the machine still run and could log it. The answer is kept in
+  the bead store and `topics/prepared/`, and its first sentence goes into the
+  shared record.
+
+Nothing is filed, and `topic check` says why, when the extension is not listed,
+managed settings turn hooks off, or there is no read tool to give.
+
+The same action never files twice: it is matched without case, punctuation,
+dates and "(since …)", and a rewording within `lookback_days` that shares 0.8 of
+its words (and every number) counts as the same. An action matching the
+clean-room list is never filed, and nothing is filed when the node has no list.
+A failed bead is reported by `topic check` and filed again at most once a day.
+
+A finished bead's answer is written to `topics/prepared/<slug>/<bead id>.md`,
+and the next update adds one line under **Prepared for you** in the record: date,
+bead id, the answer's first sentence, and that path. `topic ask` can cite it.
+`topic check` also lists actions waiting for a bead and finished beads not yet
+attached.
+
 ## What starts an update
 
 A message the inbox triage logged, a meeting in the folder, or the daily sweep.

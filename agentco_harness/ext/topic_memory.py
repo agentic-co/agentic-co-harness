@@ -37,6 +37,8 @@ from ..inbox.triage import item_key
 from ..inbox.handler import InboxConfig, build_inbox_adapter, load_inbox_config
 from ..outbox import Outbox, OutboxRefused
 from ..owed_sources import ContextUnavailable, ItemRef, get_owed_source
+from .topic_actions import PREPARED
+from . import topic_actions
 
 TASK_TYPE = "topic_record_update"
 SETTINGS_KEY = "topic_memory"
@@ -44,7 +46,7 @@ LAST_RUN = "last-run.json"
 MODEL_SECTIONS = ("State", "Open actions", "Open questions")
 LINK_SECTIONS = ("Meetings", "Threads", "Tickets")
 NOT_REACHED = "Not reached"
-LAYOUT = ("Owner notes", *MODEL_SECTIONS, "People", *LINK_SECTIONS, NOT_REACHED)
+LAYOUT = ("Owner notes", *MODEL_SECTIONS, PREPARED, "People", *LINK_SECTIONS, NOT_REACHED)
 #: The listed containers are swept for the owner's own messages this often.
 SWEEP_EVERY = timedelta(hours=20)
 #: Pages one daily sweep may read per container before it says it stopped short.
@@ -69,6 +71,7 @@ MAX_STATE_CHARS = 1500
 MAX_ACTIONS = 20
 MAX_QUESTIONS = 15
 MAX_CLAIMS = 20
+PREPARED_LINES = 10
 MAX_SOURCE_CHARS = 60_000
 #: A strict-retention message this long may not reappear whole, even under the
 #: verbatim-span limit.
@@ -94,6 +97,10 @@ class Settings:
     ask_links: int = 6
     wait_s: int = 30  # how long `show --refresh` and `ask` wait for the drainer
     model_workdir: str = ""  # whose account environment runs the model; default: the feeds'
+    agent_actions: bool = False  # file agent beads for the owner's open actions
+    agent_actions_per_day: int = 2  # new beads per topic per day
+    owner_names: tuple[str, ...] = ()  # besides the inboxes' own users
+    agent_web: bool = False  # let a prepared action search and fetch the web
 
 
 def settings(config: Any) -> Settings:
@@ -110,7 +117,8 @@ def settings(config: Any) -> Settings:
                               "meetings_dir": str(raw.get("meetings_dir") or ""),
                               "model_tier": str(raw.get("model_tier") or "worker"),
                               "model_workdir": str(raw.get("model_workdir") or "")}
-    for key in ("link_limit", "lookback_days", "max_inputs", "timeout_s", "ask_links"):
+    for key in ("link_limit", "lookback_days", "max_inputs", "timeout_s", "ask_links",
+                "agent_actions_per_day"):
         value = raw.get(key, getattr(Settings, key))
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise topics.TopicError(f"{SETTINGS_KEY}.{key} must be a positive integer")
@@ -118,7 +126,13 @@ def settings(config: Any) -> Settings:
     wait = raw.get("wait_s", Settings.wait_s)
     if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
         raise topics.TopicError(f"{SETTINGS_KEY}.wait_s must be 0 or more seconds")
-    return Settings(**values, wait_s=wait)
+    enabled, web = raw.get("agent_actions", False), raw.get("agent_web", False)
+    if not isinstance(enabled, bool) or not isinstance(web, bool):
+        raise topics.TopicError(f"{SETTINGS_KEY}.agent_actions and agent_web must be true or false")
+    owners = raw.get("owner_names") or []
+    if not isinstance(owners, list) or not all(isinstance(n, str) for n in owners):
+        raise topics.TopicError(f"{SETTINGS_KEY}.owner_names is a list of names")
+    return Settings(**values, wait_s=wait, agent_actions=enabled, agent_web=web, owner_names=tuple(owners))
 
 
 def configured_topics(config: Any) -> list[topics.Topic]:
@@ -183,6 +197,8 @@ def render(record: Record, model: Mapping[str, list[str]], links: Mapping[str, l
             out.append("\n")
         out.append(_section("Owner notes", record.sections.get("Owner notes", "\n")))
         out += [_section(n, kept[n] if n in kept else _bullets(model[n])) for n in MODEL_SECTIONS]
+        if links.get(PREPARED):
+            out.append(_section(PREPARED, _bullets(links[PREPARED])))
         out.append(_section("People", record.sections.get("People", "\n")))
         if record.extras:
             out.append(record.extras if record.extras.endswith("\n") else record.extras + "\n")
@@ -696,6 +712,8 @@ class Result:
     state_kept_previous: bool = False
     open_actions_kept_previous: bool = False
     open_questions_kept_previous: bool = False
+    actions_filed: int = 0  # agent beads filed after this update
+    actions_error: str = ""
 
     def to_dict(self) -> dict:
         return {k: v for k, v in dataclasses.asdict(self).items() if v not in ("", 0, ())}
@@ -768,10 +786,12 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     rows = [r for r in rows if r[1]["item_key"] not in retry]
     missed = not_reached(old_chunk, sources, notes, read | swept_labels)
     old_missed = [ln[2:] for ln in old_chunk.splitlines() if ln.startswith("- ")]
+    held = record.sections.get(PREPARED, "")
+    prepared = topic_actions.merge_lines(held, topic_actions.harvest(config, topic), PREPARED_LINES)
     merging = bool(rows or meetings)
     kept: dict[str, str] = {}
     withheld: dict[str, int] = {}
-    if not merging and missed == old_missed:
+    if not merging and missed == old_missed and prepared == topic_actions.merge_lines(held, [], PREPARED_LINES):
         if retry:
             return done("failed", "sources_not_read", count)
         state.clear_refusal()  # nothing is waiting to be written
@@ -801,6 +821,7 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
     new = _links(topic, rows, meetings, now)
     links = {n: merge_links(record.sections.get(n, ""), new[n], st.link_limit) for n in LINK_SECTIONS}
     links[NOT_REACHED] = missed
+    links[PREPARED] = prepared
     inputs = [r[1]["item_key"] for r in rows] + [m.id for m in meetings]
     try:
         body = render(record, sections, links, kept)
@@ -824,6 +845,16 @@ def _update(config, st, topic, state, task_id, now, model, client, reader, sweep
         open_questions_kept_previous=merging and "Open questions" in kept)
 
 
+def _with_actions(config: Any, topic: topics.Topic, result: Result, kw: Mapping[str, Any]) -> Result:
+    """File agent work from the record just updated; its failure is not the update's."""
+    passed = {k: kw[k] for k in ("task_id", "now", "model", "client") if k in kw}
+    try:
+        return dataclasses.replace(result, actions_filed=topic_actions.act(config, topic, **passed))
+    except Exception as e:  # noqa: BLE001 - a fixed word, never text
+        why = str(e) if isinstance(e, topics.TopicError) else type(e).__name__  # our own words only
+        return dataclasses.replace(result, actions_error=why)
+
+
 def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:
     """Update one topic, or every topic. Raises `TopicError` for a bad list or
     an unknown slug; a topic that fails does not stop the others."""
@@ -836,9 +867,10 @@ def update(config: Any, slug: Optional[str] = None, **kw: Any) -> list[Result]:
     results = []
     for topic in listed:
         try:
-            results.append(update_topic(config, topic, **kw))
+            result = update_topic(config, topic, **kw)
         except Exception as e:  # noqa: BLE001 - one topic must not stop the rest
-            results.append(Result(topic.slug, "failed", type(e).__name__))
+            result = Result(topic.slug, "failed", type(e).__name__)
+        results.append(result if result.status == "failed" else _with_actions(config, topic, result, kw))
     path = topics.node_dir(config) / topics.STATE_DIR / LAST_RUN
     ran = _read_json(path, {})
     ran = ran if isinstance(ran, dict) else {}
@@ -871,6 +903,9 @@ def last_failures(config: Any) -> list[str]:
             problems.append(f"{topic.slug}: {row.get('reason', 'failed')}")
         if held:
             problems.append(f"{topic.slug}: last revision {held.get('state')}: {held.get('code')}")
+        if row and row.get("actions_error"):
+            problems.append(f"{topic.slug}: agent actions: {row['actions_error']}")
+        problems += topic_actions.problems(config, topic)
     return problems
 
 

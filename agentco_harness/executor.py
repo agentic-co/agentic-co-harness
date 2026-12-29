@@ -21,8 +21,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -1431,6 +1433,48 @@ def run_claude_text_only(
     if launcher and not _identity_in_force():
         cmd = [*launcher, claude_bin, *cmd[1:]]
         env = _clean_env()
+    return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
+
+
+def gate_settings(allowed: Sequence[str]) -> str:
+    """`--settings` JSON that blocks every tool call whose name is not in `allowed`."""
+    gate = str(Path(__file__).with_name("tool_gate.py"))
+    command = shlex.join([sys.executable, "-I", gate, *allowed]) + " || exit 2"
+    return json.dumps({"disableAllHooks": False, "hooks": {"PreToolUse": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}})
+
+
+def run_claude_read_only(
+    prompt: str,
+    allowed: Sequence[str],
+    denied: Sequence[str],
+    *,
+    builtins: Sequence[str] = (),
+    timeout: int = DEFAULT_TIMEOUT,
+    max_turns: int = DEFAULT_MAX_TURNS,
+    claude_bin: str = "claude",
+    model: str | None = None,
+    cwd: str | None = None,
+    launcher: Sequence[str] = (),
+) -> ExecResult:
+    """A run that can read and nothing else, for a prompt that carries untrusted text.
+
+    Built-in tools are limited to `builtins` (none can run a command or write a file
+    unless named there). Every other call must be in `allowed`: a PreToolUse gate
+    enforces that, because allow rules in the machine's settings would otherwise add to
+    `--allowedTools`. No session is saved. `launcher` as in `run_claude_text_only`.
+    """
+    base = _base_cmd(claude_bin, max_turns, model)
+    env = None
+    if launcher and not _identity_in_force():
+        base = [*launcher, claude_bin, *base[1:]]
+        env = _clean_env()
+    # The CLI attaches `@path` mentions to a prompt without any tool call.
+    prompt = re.sub(r"(?<![A-Za-z0-9._%+-])@", "(at)", prompt)
+    names = [*builtins, *allowed]
+    cmd = [*base, "--no-session-persistence", "--permission-mode", "dontAsk",
+           "--tools", ",".join(builtins), "--allowedTools", ",".join(names),
+           "--disallowedTools", ",".join(denied), "--settings", gate_settings(names)]
     return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
