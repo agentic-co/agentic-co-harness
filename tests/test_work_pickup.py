@@ -9,11 +9,13 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from agentco_harness import executor
 from agentco_harness.beads import Beads, TaskStatus
 from agentco_harness.cli import main
 from agentco_harness.config import Config
 from agentco_harness.ext import topic_actions, topic_memory, work_pickup
 from agentco_harness.hub_client import HubClient, HubRefusal
+from agentco_harness.hub_sync import SYNC_KEY
 from agentco_harness.orchestrator import Orchestrator
 from agentco_harness.ritual import gather
 
@@ -62,12 +64,19 @@ class Node:
     def cli(self, *args):
         return CliRunner().invoke(main, ["-c", str(self.path), "work", *args])
 
-    def item(self, title="Vendor Alpha renewal", body="Which plan? https://x.example/plan"):
-        return self.beads.create(title=title, description=body, assigned_to="human:dana").id
+    def item(self, title="Vendor Alpha renewal", body="Which plan? https://x.example/plan",
+             source="work-cli", metadata=None):
+        return self.beads.create(title=title, description=body, assigned_to="human:dana",
+                                 source=source, metadata=metadata).id
 
     def answer(self, ref, text):
         got = self.cli("answer", ref, text)
         assert got.exit_code == 0, got.output
+
+    def answer_locally(self, ref, text):
+        """An answer as the hub sync leaves it on a bead."""
+        self.beads.annotate(ref, {"work_answers": [{"text": text, "option": None, "by": "dana",
+                                                    "at": "2030-01-15T12:00:00+00:00"}]})
 
     def run(self, model, **kw):
         return work_pickup.run(self.config, model=model, **kw)[0]
@@ -149,16 +158,70 @@ def test_no_enforceable_policy_files_nothing_and_tries_again(tmp_path):
     assert "not filed" in node.run(Model())[0]
 
 
-def test_a_done_bead_closes_the_item(tmp_path):
+@pytest.mark.parametrize("source,metadata", [
+    ("owed-reply", {"owed_reply": {"inbox": "slack"}}),  # inbox entries, PR-bot comments
+    ("ritual", {"ritual_key": "standup:x", "work_kind": "decision"}),  # meetings, briefs
+    ("rca", {"rca_for": "ac-1"}),
+    ("hub", {"origin": "runtime", SYNC_KEY: {"item_id": "w-1", "direction": "down"}}),
+    ("recurring", None), (None, None),
+    ("work-cli", {"owed_reply": {}}), ("manual", {"origin": "hub"}),
+    ("manual", {SYNC_KEY: {"direction": "down"}})])
+def test_someone_elses_text_only_reaches_a_read_only_bead(tmp_path, source, metadata):
+    node = Node(tmp_path)
+    ref = node.item(body="Fix the date parser", source=source, metadata=metadata)
+    node.answer_locally(ref, "yes, implement it")
+    said = node.run(Model(CODE))
+    assert said and all(b.assigned_agent == "topic-reader" for b in node.agent_beads())
+    assert len(node.agent_beads()) == 1
+
+
+@pytest.mark.parametrize("source", ["work-cli", "manual"])
+def test_this_nodes_own_item_may_start_ordinary_code_work(tmp_path, source):
+    node = Node(tmp_path)
+    ref = node.item(body="Fix the date parser", source=source)
+    node.answer(ref, "yes, implement it")
+    node.run(Model(CODE))
+    assert [b.assigned_agent for b in node.agent_beads()] == ["claude"]
+
+
+def test_a_finished_preparation_waits_for_the_owner(tmp_path):
     node = Node(tmp_path)
     ref = node.item()
     node.answer(ref, "Research it")
     node.run(Model())
     [bead] = node.agent_beads()
-    node.beads.complete(bead.id, result="findings")
-    node.run(Model())
-    done = node.beads.get(ref)
-    assert done.status == TaskStatus.DONE and bead.id in done.result and "findings" not in done.result
+    node.beads.complete(bead.id, result=json.dumps({"type": "result", "result": "Plan two is cheaper. More."}))
+    model = Model()
+    assert node.run(model) == [f"{ref}: prepared by {bead.id}, waiting for your review"]
+    assert node.run(model) == [] and not model.prompts
+    item = node.beads.get(ref)
+    assert item.status == TaskStatus.PENDING and len(node.agent_beads()) == 1
+    mine = item.metadata["work_answers"][-1]
+    assert mine["by"] == "topic-reader" and f"work-pickup/{bead.id}.md" in mine["text"]
+    assert "More." in (node.root / "work-pickup" / f"{bead.id}.md").read_text()
+    assert "waiting for your review" in node.cli("list").output
+    [source] = gather(node.config, "standup", "2030-01-15")["sources"]
+    assert "waiting for your review" in source["text"]
+    node.answer(ref, "thanks, noted")
+    assert node.run(Model('{"class": "noted"}')) == [f"{ref}: noted, nothing filed"]
+    assert node.cli("done", ref).exit_code == 0 and node.beads.get(ref).status == TaskStatus.DONE
+
+
+def test_the_classification_run_keeps_no_record_and_runs_no_hooks(tmp_path, monkeypatch):
+    node = Node(tmp_path)
+    ref = node.item()
+    node.answer(ref, "Research it")
+    seen = []
+
+    def fake(cmd, prompt, timeout, claude_bin, **kw):
+        seen.append(cmd)
+        return executor.ExecResult(success=True, output=json.dumps({"result": '{"class": "noted"}'}),
+                                   exit_code=0, duration_seconds=1.0, error=None)
+
+    monkeypatch.setattr(executor, "_run_proc", fake)
+    work_pickup.run(node.config)
+    [cmd] = seen
+    assert "--safe-mode" in cmd and "--no-session-persistence" in cmd and cmd[cmd.index("--tools") + 1] == ""
 
 
 def test_a_code_bead_waits_for_verification_like_any_other(tmp_path):
@@ -265,7 +328,7 @@ def hub(monkeypatch):
     return items, calls, old
 
 
-def test_an_item_another_node_filed_is_answered_picked_up_and_closed(tmp_path, hub):
+def test_an_item_another_node_filed_is_answered_and_the_result_comes_back(tmp_path, hub):
     items, calls, _ = hub
     node = Node(tmp_path, hub_url="http://127.0.0.1:1")
     node.answer("w-9", "Research it")  # no local bead yet
@@ -274,13 +337,16 @@ def test_an_item_another_node_filed_is_answered_picked_up_and_closed(tmp_path, h
     from agentco_harness.hub_sync import sync
     from agentco_harness.hub_client import client_from_config
     sync(client_from_config(node.config), node.beads, "dana")
-    node.run(Model())
+    node.run(Model(CODE))
     [bead] = node.agent_beads()
+    assert bead.assigned_agent == "topic-reader"  # not written by this node
     node.beads.complete(bead.id, result="findings")
     said, closed = work_pickup.run(node.config, model=Model())
-    assert closed
-    sync(client_from_config(node.config), node.beads, "dana")
-    assert items["w-9"]["status"] == "done" and bead.id in items["w-9"]["result"]
+    assert not closed and "waiting for your review" in said[0]
+    assert items["w-9"]["status"] == "pending"
+    assert items["w-9"]["metadata"]["answers"][-1]["text"].startswith("[agent result]")
+    model = Model()
+    assert node.run(model) == [] and not model.prompts
 
 
 def test_an_old_hub_is_one_clear_line(tmp_path, hub):

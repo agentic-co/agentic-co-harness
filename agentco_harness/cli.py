@@ -3777,8 +3777,9 @@ def work_list(ctx, show_all, as_json):
         draft = f"  [draft: {r['draft']}]" if r["draft"] else ""
         said = f"  [answered {r['answeredAt'][:16]}]" if r["answeredAt"] else ""
         failed = f"  ! pickup bead {r['pickup']['bead']} failed" if (r["pickup"] or {}).get("failed") else ""
+        review = "  [waiting for your review]" if (r["pickup"] or {}).get("review") else ""
         click.echo(f"{r['id']}  [{r['kind']}] {r['status']:<11} {r['assignee']}: {r['title']}"
-                   f"  ({hub}){said}{draft}{err}{failed}")
+                   f"  ({hub}){said}{review}{draft}{err}{failed}")
 
 
 def _work_answers(meta: dict) -> dict:

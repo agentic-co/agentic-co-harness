@@ -36,20 +36,31 @@ Each cycle, after the hub sync, the answers not yet seen on each open item held 
 | `noted` | nothing; also what an unreadable model answer counts as |
 | `owner_only` | nothing |
 
+**Someone else's text never gets ordinary permissions.** A `code` bead is filed only for
+an item this node wrote: `source` is `work-cli` (`work new`) or `manual`
+(`tasks create --assign`), with none of the metadata `owed_reply`, `ritual_key`,
+`origin`, `hub`, `rca_for`, `rca_root` or `topic_action`, and not mirrored down from
+the hub. Everything else, and anything that cannot be told, gets a read-only bead. An
+agent of this node that files an item quoting someone else is trusted like any other.
+
 **A code check overrides the model.** If the answers, the title or the description hold
 send, post, publish, push, merge, deploy, pay or delete (or a form of one), the item is
 `owner_only`. It reads English only, and it is a check on words, not on what an agent
-does: a `code` bead has the executor's ordinary permissions, and the item's text may
-have been derived from someone else's message.
+does: a `code` bead has the executor's ordinary permissions.
 
 The bead's natural key is the item and the answer's time, so an answer is acted on
 once. The bead id is kept on the local work item (`work show`), not on the hub.
 
-- **Bead done:** the item is completed, with a result that names the bead and holds
-  none of its text. A `code` bead waits for verification first, like any agent bead.
+- **Preparation done:** the item stays open. The result's first sentence and the file
+  holding the whole text (`<node>/work-pickup/<bead>.md`) are written on the item as an
+  answer starting `[agent result]`, which pickup never reads back. The sentence is left
+  out when the node's clean-room list is missing or flags it. You close the item with
+  `work done`.
+- **Code bead done:** the item is completed, with a result that names the bead. The bead
+  waits for verification first, like any agent bead.
 - **Bead failed:** the item stays open; `work list` and the ritual `work` source say so.
   A new answer files a new bead.
-- A later `owner_only` answer keeps a running bead from closing the item.
+- A later `owner_only` answer keeps a running code bead from closing the item.
 
 `agentic-co work pickup --dry-run` prints what would happen and changes nothing (it still
 makes the model call, and works while pickup is off). Switch it on for one node per hub:

@@ -140,6 +140,8 @@ def _read_work(spec: dict, config, since: datetime) -> dict:
         pickup = (t.metadata or {}).get("work_pickup") or {}
         if person and pickup.get("failed"):
             row += f" (pickup: agent bead {pickup.get('bead')} failed)"
+        elif person and pickup.get("review"):
+            row += f" (pickup: prepared by {pickup.get('bead')}, waiting for your review)"
         recent = bool(when and when >= since)
         if status in ("done", "skipped", "cancelled"):
             if recent:
