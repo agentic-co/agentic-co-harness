@@ -249,6 +249,26 @@ def _file(config: Any, topic: topics.Topic, action: str, digest: str, attempt: i
         metadata={"topic_action": {"slug": topic.slug, "hash": digest}, "data_class": "CONFIDENTIAL"})
 
 
+def write_result(config: Any, bead: Any, folder: str) -> Optional[str]:
+    """Write a finished bead's answer to `<node>/<folder>/<id>.md` and return its first
+    sentence, or a pointer to the file when the clean-room list cannot clear it. None
+    when the bead holds no answer."""
+    text = extract_result_text(bead.result or "")
+    if not text:
+        return None
+    path = topics.node_dir(config) / folder
+    path.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path / f"{bead.id}.md", text + "\n")
+    prose = next((ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")), "")
+    sentence = _clean(re.split(r"(?<=[.!?])\s", prose)[0], MAX_SENTENCE).replace("|", "/")
+    try:
+        if not check(sentence, _clean_room(config)):
+            return sentence
+    except CleanRoomUnavailable:
+        pass
+    return "result not repeated here, see the file"
+
+
 def harvest(config: Any, topic: topics.Topic) -> list[str]:
     """Write out finished results (once) and return the record lines for all of them."""
     state = _state(config, topic.slug)
@@ -260,21 +280,12 @@ def harvest(config: Any, topic: topics.Topic) -> list[str]:
         bead = store.get(row["bead"])
         if bead is None or bead.status != TaskStatus.DONE:
             continue
-        text = extract_result_text(bead.result or "")
-        if not text:
+        rel = f"{topics.STATE_DIR}/prepared/{topic.slug}"
+        sentence = write_result(config, bead, rel)
+        if sentence is None:
             continue
-        folder = topics.node_dir(config) / topics.STATE_DIR / "prepared" / topic.slug
-        folder.mkdir(parents=True, exist_ok=True)
-        _atomic_write(folder / f"{bead.id}.md", text + "\n")
-        prose = next((ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")), "")
-        sentence = _clean(re.split(r"(?<=[.!?])\s", prose)[0], MAX_SENTENCE).replace("|", "/")
-        try:
-            if check(sentence, _clean_room(config)):
-                sentence = "result not repeated here, see the file"
-        except CleanRoomUnavailable:
-            sentence = "result not repeated here, see the file"
         day = str(row.get("filed_at", ""))[:10]
-        row["line"] = f"{day} | {bead.id} | {sentence} | {topics.STATE_DIR}/prepared/{topic.slug}/{bead.id}.md"
+        row["line"] = f"{day} | {bead.id} | {sentence} | {rel}/{bead.id}.md"
         changed = True
     if changed:
         _save(config, topic.slug, state)

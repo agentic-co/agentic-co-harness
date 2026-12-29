@@ -266,7 +266,7 @@ def test_the_cycle_runs_the_bead_read_only_under_the_account(tmp_path, monkeypat
     else:
         assert cmd[0].endswith("claude")
     rules = topic_actions.policy(node.config)
-    assert _flag(cmd, "--tools") == "ToolSearch" and _flag(cmd, "--permission-mode") == "dontAsk"
+    assert _flag(cmd, "--tools") == "ToolSearch,Read" and _flag(cmd, "--permission-mode") == "dontAsk"
     assert _flag(cmd, "--allowedTools").split(",") == ["ToolSearch", *rules.allowed]
     assert _flag(cmd, "--disallowedTools").split(",") == list(rules.denied)
     assert "--no-session-persistence" in cmd
@@ -390,3 +390,11 @@ def test_the_actions_command(tmp_path):
     node = make(tmp_path, agent_actions=False)
     out = CliRunner().invoke(main, ["-c", str(node.config_path), "topic", "actions", "vendor-alpha"])
     assert out.exit_code == 1 and "agent_actions" in out.output
+
+
+def test_a_read_only_run_may_read_a_listed_tools_saved_result(monkeypatch):
+    seen = _runs(monkeypatch)
+    executor.run_claude_read_only("p", ["mcp__s__search"], [], builtins=["ToolSearch"])
+    cmd = seen[0]["cmd"]
+    assert "Read" not in _flag(cmd, "--allowedTools").split(",")
+    assert "--saved-results" in json.loads(_flag(cmd, "--settings"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]

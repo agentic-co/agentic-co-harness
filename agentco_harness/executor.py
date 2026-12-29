@@ -1492,9 +1492,10 @@ def run_claude_read_only(
     # The CLI attaches `@path` mentions to a prompt without any tool call.
     prompt = re.sub(r"(?<![A-Za-z0-9._%+-])@", "(at)", prompt)
     names = [*builtins, *allowed]
+    # `Read` is available for one thing only: the gate lets it open a listed tool's saved result.
     cmd = [*base, "--no-session-persistence", "--permission-mode", "dontAsk",
-           "--tools", ",".join(builtins), "--allowedTools", ",".join(names),
-           "--disallowedTools", ",".join(denied), "--settings", gate_settings(names)]
+           "--tools", ",".join([*builtins, "Read"]), "--allowedTools", ",".join(names),
+           "--disallowedTools", ",".join(denied), "--settings", gate_settings(names, saved_results=True)]
     return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
