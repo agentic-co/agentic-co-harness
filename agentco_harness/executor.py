@@ -1436,10 +1436,30 @@ def run_claude_text_only(
     return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
-def gate_settings(allowed: Sequence[str]) -> str:
-    """`--settings` JSON that blocks every tool call whose name is not in `allowed`."""
+MANAGED_SETTINGS = (Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
+                    Path("/etc/claude-code/managed-settings.json"))
+
+
+def hooks_blocked() -> bool:
+    """Whether managed settings stop the tool gate from running."""
+    for path in MANAGED_SETTINGS:
+        if not path.exists():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if raw.get("disableAllHooks") or raw.get("allowManagedHooksOnly"):
+                return True
+        except (OSError, ValueError, AttributeError):
+            return True  # cannot tell, so cannot promise
+    return False
+
+
+def gate_settings(allowed: Sequence[str], *, saved_results: bool = False) -> str:
+    """`--settings` JSON that blocks every tool call whose name is not in `allowed`.
+    `saved_results` also lets the run read a listed tool's result saved as a file."""
     gate = str(Path(__file__).with_name("tool_gate.py"))
-    command = shlex.join([sys.executable, "-I", gate, *allowed]) + " || exit 2"
+    flags = ["--saved-results"] if saved_results else []
+    command = shlex.join([sys.executable, "-I", gate, *flags, *allowed]) + " || exit 2"
     return json.dumps({"disableAllHooks": False, "hooks": {"PreToolUse": [
         {"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}})
 
