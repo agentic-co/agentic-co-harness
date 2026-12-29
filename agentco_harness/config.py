@@ -275,7 +275,7 @@ CONSUMED_TRIAGE_KEYS = {"model", "api_base", "api_key"}
 CONSUMED_NOTIFY_KEYS = {"enabled", "url", "telegram_chat_id", "telegram_token_env", "cycle_summary"}
 CONSUMED_HUMANS_KEYS = {"enabled", "escalate_to"}
 CONSUMED_BACKOFF_KEYS = {"enabled", "base", "factor", "max"}
-CONSUMED_EXECUTOR_KEYS = {"idle_timeout_s"}
+CONSUMED_EXECUTOR_KEYS = {"idle_timeout_s", "account_workdir"}
 
 # Stalled-builder watchdog default: 15 minutes of TOTAL silence from a worked
 # agent's subprocess. Long enough that a slow test suite or a long single tool
@@ -565,6 +565,9 @@ class ExecutorConfig:
     """
 
     idle_timeout_s: int = DEFAULT_IDLE_TIMEOUT_S
+    #: The directory whose account environment (`.envrc`, loaded by direnv) the claude
+    #: executor runs under. None = the child gets the cleaned environment only.
+    account_workdir: str | None = None
 
 
 @dataclass
@@ -923,7 +926,12 @@ class Config:
                     file=sys.stderr,
                 )
                 idle = DEFAULT_IDLE_TIMEOUT_S
-            config.executor = ExecutorConfig(idle_timeout_s=idle)
+            account = executor.get("account_workdir")
+            if account is not None and (not isinstance(account, str) or not account.strip()):
+                raise ValueError("executor.account_workdir must be a directory path")
+            if account is not None:
+                account = str(path.resolve().parent / Path(account.strip()).expanduser())
+            config.executor = ExecutorConfig(idle_timeout_s=idle, account_workdir=account)
 
         if "capabilities" in data:
             # Local import keeps config.py free of a module-level dependency on

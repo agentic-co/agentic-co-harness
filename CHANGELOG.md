@@ -8,6 +8,10 @@ versioning.
 
 ### Added
 
+- `executor.account_workdir`: claude beads run under that directory's account environment
+  (`direnv exec`), for a login whose credentials come from it. `doctor` mentions it when
+  feeds use an account workdir and the executor does not.
+
 - Close-out of owed items: however an item closes, the next `owed run` reads its source once and
   records what happened, your note, and whether the source was still open. A new step of
   `owed-reply-track` (revise and activate it to turn it on), `close_out.*` settings and

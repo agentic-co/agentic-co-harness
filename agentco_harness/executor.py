@@ -1381,6 +1381,30 @@ def _base_cmd(claude_bin: str, max_turns: int, model: str | None) -> list[str]:
     return cmd
 
 
+def _under_account(cmd: list[str], claude_bin: str, launcher: Sequence[str]) -> tuple[list[str], dict | None]:
+    """`cmd` and its env when an account launcher applies, else `cmd` and None.
+
+    The account then supplies the credentials, so the child is named by PATH as a feed run
+    names it and no unattended key is added to override them. An identity in force is
+    the only source of credentials, so it ignores the launcher. The launcher changes the
+    environment, never the directory."""
+    if not launcher or _identity_in_force():
+        return cmd, None
+    return [*launcher, claude_bin, *cmd[1:]], _clean_env()
+
+
+def _account_transcripts(launcher: Sequence[str], env: dict[str, str]) -> dict[str, str]:
+    """`env` with the CLAUDE_CONFIG_DIR the launcher will set, so the idle watchdog looks
+    for the child's transcript where the child writes it. Unchanged when it cannot be read."""
+    try:
+        got = subprocess.run([*launcher, "printenv", "CLAUDE_CONFIG_DIR"], env=env,
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return env
+    value = got.stdout.strip() if got.returncode == 0 else ""
+    return {**env, "CLAUDE_CONFIG_DIR": value} if value else env
+
+
 def run_claude_task(
     prompt: str,
     timeout: int = DEFAULT_TIMEOUT,
@@ -1388,6 +1412,7 @@ def run_claude_task(
     claude_bin: str = "claude",
     model: str | None = None,
     cwd: str | None = None,
+    launcher: Sequence[str] = (),
 ) -> ExecResult:
     """Execute one task via a headless Claude subagent.
 
@@ -1398,8 +1423,11 @@ def run_claude_task(
     what every local bead has always had. A bead that names a working directory
     (a step pulled from a plane names the one its gate runs in) passes it here,
     so the work and the check that judges it happen in the same place.
+
+    `launcher` is the node's account launcher (`executor.account_workdir`).
     """
-    return _run_proc(_base_cmd(claude_bin, max_turns, model), prompt, timeout, claude_bin, cwd=cwd)
+    cmd, env = _under_account(_base_cmd(claude_bin, max_turns, model), claude_bin, launcher)
+    return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
 #: No built-in tools and no MCP server: the child can only answer in text.
@@ -1428,11 +1456,8 @@ def run_claude_text_only(
     names it and no unattended key is added to override them. An identity in force is
     the only source of credentials, so it ignores the launcher.
     """
-    cmd = [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS, *NO_RECORD_ARGS]
-    env = None
-    if launcher and not _identity_in_force():
-        cmd = [*launcher, claude_bin, *cmd[1:]]
-        env = _clean_env()
+    cmd, env = _under_account(
+        [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS, *NO_RECORD_ARGS], claude_bin, launcher)
     return _run_proc(cmd, prompt, timeout, claude_bin, env=env, cwd=cwd)
 
 
@@ -1624,6 +1649,7 @@ def run_store_backed_task(
     model: str | None = None,
     prompt: str | None = None,
     idle_timeout_s: int | None = None,
+    launcher: Sequence[str] = (),
 ) -> ExecResult:
     """Store-backed execution: pass only the task ID.
 
@@ -1664,13 +1690,11 @@ def run_store_backed_task(
             f"- If you saved an Obsidian note, populate obsidian_note with the full note path.\n"
             f"{_COMPLETION_MARKER_RULE}"
         )
-    return _run_proc(
-        _base_cmd(claude_bin, max_turns, model),
-        prompt,
-        timeout,
-        claude_bin,
-        idle_timeout_s=_resolve_idle_timeout(config_path, idle_timeout_s),
-    )
+    idle = _resolve_idle_timeout(config_path, idle_timeout_s)
+    cmd, env = _under_account(_base_cmd(claude_bin, max_turns, model), claude_bin, launcher)
+    if env is not None and idle:
+        env = _account_transcripts(launcher, env)
+    return _run_proc(cmd, prompt, timeout, claude_bin, env=env, idle_timeout_s=idle)
 
 
 def run_zai_store_backed_task(
