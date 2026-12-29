@@ -3860,8 +3860,9 @@ def work_snooze(ctx, ref, interval):
 def memory_group():
     """Shared memory on the hub (EXPERIMENTAL; the hub has it off by default).
 
-    `remember` writes one outbox line (needs `outbox.enabled_classes` to include
-    `knowledge`); `search` reads from the hub. Thin wrappers over
+    `remember` and `revise` write one outbox line each (needs
+    `outbox.enabled_classes` to include `knowledge`); `search`, `get` and
+    `history` read from the hub. Thin wrappers over
     `agentco_harness.memory`; the hub decides labels, clearance and layers."""
 
 
@@ -3935,6 +3936,104 @@ def memory_search_cmd(ctx, query, cold, as_json):
         click.echo(f"{i.get('item_id', '?')}  {i.get('title', '')}")
     if not items:
         click.echo("no matches")
+
+
+def _memory_read(ctx, read, item_id: str):
+    """Run one hub memory read, turning its refusals into CLI errors."""
+    from . import memory as memory_mod
+    from .hub_client import HubRefusal, HubUnreachable
+
+    _config, client = _hub_client(ctx)
+    try:
+        return read(client, item_id)
+    except memory_mod.MemoryInvalid as e:
+        raise click.ClickException(str(e))
+    except HubUnreachable as e:
+        raise click.ClickException(f"unreachable: {e}")
+    except HubRefusal as e:
+        raise click.ClickException(f"{e.code}: {e.message}")
+
+
+@memory_group.command("get")
+@click.argument("item_id")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def memory_get_cmd(ctx, item_id, as_json):
+    """Show one memory item from the hub, with the version `revise` needs."""
+    from . import memory as memory_mod
+
+    item = _memory_read(ctx, memory_mod.get, item_id)
+    if as_json:
+        click.echo(json.dumps(item, indent=2))
+        return
+    click.echo(f"{item.get('item_id', '?')}  v{item.get('version', '?')}  {item.get('title', '')}")
+    click.echo(f"kind: {item.get('kind', '?')}  status: {item.get('status', '?')}  "
+               f"tags: {', '.join(item.get('tags') or []) or '-'}")
+    click.echo("")
+    click.echo(item.get("body", ""))
+
+
+@memory_group.command("history")
+@click.argument("item_id")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def memory_history_cmd(ctx, item_id, as_json):
+    """Show one memory item's versions: who changed it, when and how."""
+    from . import memory as memory_mod
+
+    rows = _memory_read(ctx, memory_mod.history, item_id)
+    if as_json:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    for r in rows:
+        click.echo(f"v{r.get('version', '?')}  {r.get('action', '?')}  {r.get('actor', '?')}  {r.get('at', '')}")
+    if not rows:
+        click.echo("no history")
+
+
+@memory_group.command("revise")
+@click.argument("item_id")
+@click.option("--expected-version", required=True, type=int, help="The version you read (`memory get`).")
+@click.option("--title", default=None)
+@click.option("--body", default=None, help="The new text. Use --body-file - to read stdin.")
+@click.option("--body-file", type=click.File("r"), default=None)
+@click.option("--kind", default=None)
+@click.option("--tag", "tags", multiple=True, help="Replaces all tags.")
+@click.option("--provenance-kind", default=None, help="Pointer kind, e.g. bead or run.")
+@click.option("--provenance-ref", default=None, help="Pointer ref. A pointer, never content.")
+@click.option("--agent-label", default=None)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def memory_revise_cmd(ctx, item_id, expected_version, title, body, body_file, kind, tags,
+                      provenance_kind, provenance_ref, agent_label, as_json):
+    """Queue a revision of one memory item (one outbox line, `memory_revise`)."""
+    from pathlib import Path
+
+    from . import memory as memory_mod
+    from .clean_room import CleanRoomRefused, CleanRoomUnavailable
+    from .outbox import Outbox, OutboxRefused
+
+    if body is not None and body_file is not None:
+        raise click.UsageError("give at most one of --body or --body-file")
+    if (provenance_kind is None) != (provenance_ref is None):
+        raise click.UsageError("give --provenance-kind and --provenance-ref together")
+    text = body_file.read() if body_file is not None else body
+    config = Config.load(ctx.obj["config_path"])
+    outbox = Outbox(config.outbox, store_dir=Path(config.tasks_path).expanduser().resolve().parent)
+    try:
+        res = memory_mod.revise(
+            outbox, item_id=item_id, expected_version=expected_version, title=title, body=text,
+            kind=kind, tags=list(tags) or None,
+            provenance={"kind": provenance_kind, "ref": provenance_ref} if provenance_kind is not None else None,
+            agent_label=agent_label,
+        )
+    except OutboxRefused as e:
+        raise click.ClickException(str(e))
+    except (CleanRoomRefused, CleanRoomUnavailable) as e:
+        raise click.ClickException(f"clean room: {e}")
+    out = {"written": bool(res.written), "line_id": res.line.get("line_id")}
+    click.echo(json.dumps(out) if as_json else
+               f"{'queued' if res.written else 'already queued'}: {out['line_id']}")
 
 
 from .partition import partition_group  # noqa: E402

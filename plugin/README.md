@@ -11,7 +11,7 @@ holds no business logic and no site configuration.
 | Skill `file-bead` | `agentic-co tasks create`, attached to a goal bead you name. |
 | Skill `gates` | `agentic-co partition ...`. You invoke it; the model never does. |
 | Skill `doctor` | `agentic-co doctor` plus `agentic-co hub status`. |
-| Skill `memory` | `agentic-co memory search` / `remember`. Experimental, see below. |
+| Skill `memory` | `agentic-co memory search` / `get` / `history` / `remember` / `revise`. Experimental, see below. |
 
 ## Requirements
 

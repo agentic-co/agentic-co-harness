@@ -1005,7 +1005,7 @@ def collect(config_path: str) -> DoctorReport:
     # refusal at the moment of the write. Doctor says so beforehand. "Memory in
     # use" means evidence the operator went looking for it: a clean-room list
     # beside the node, an explicit `outbox.clean_room_path`, `knowledge`
-    # enabled, or a memory_create line already in the outbox.
+    # enabled, or a memory_create or memory_revise line already in the outbox.
     _sec("memory.prerequisites")
     from . import clean_room as _cr
     from . import outbox as _ob
@@ -1021,7 +1021,8 @@ def collect(config_path: str) -> DoctorReport:
     has_memory_lines = False
     try:
         if outbox_file.is_file():
-            has_memory_lines = any('"memory_create"' in ln for ln in outbox_file.read_text().splitlines())
+            has_memory_lines = any('"memory_create"' in ln or '"memory_revise"' in ln
+                                   for ln in outbox_file.read_text().splitlines())
     except OSError:
         pass
     in_use = knowledge_on or explicit_cr or has_memory_lines or lists_path.is_file()

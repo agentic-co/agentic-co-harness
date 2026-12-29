@@ -256,6 +256,15 @@ class HubClient:
         query = urllib.parse.urlencode({"q": q, **({"cold": "1"} if cold else {})})
         return self._request("GET", "/memory/search", query=query)
 
+    def memory_get(self, item_id: str) -> dict:
+        """`GET /memory/{id}`: one item, if this actor is cleared for it. A 404
+        is a `HubRefusal` with the plane's code. Nothing is cached locally."""
+        return self._request("GET", f"/memory/{urllib.parse.quote(item_id, safe=':')}")
+
+    def memory_history(self, item_id: str) -> dict:
+        """`GET /memory/{id}/history`: the item's audit rows, oldest first."""
+        return self._request("GET", f"/memory/{urllib.parse.quote(item_id, safe=':')}/history")
+
     def probe(self) -> dict:
         """An authenticated read that costs the plane nothing — `harness hub status`."""
         return self._request("GET", "/sops")
