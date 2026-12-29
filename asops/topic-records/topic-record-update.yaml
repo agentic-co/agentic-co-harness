@@ -1,0 +1,42 @@
+# Keep this node's topic records current. Company-generic: the node's own `topics.yaml` and
+# `extension_settings.topic_memory` name the topics and the inputs (docs/topics.md). A recurring
+# definition of type `topic_record_update` runs the same update with no agent; this procedure is for
+# running it as tracked steps. Gates run with the node directory as cwd.
+asop_id: topic-record-update
+title: Update the topic records
+task_type: topic-records
+purpose: >-
+  One current record per topic on the node's hub, so a brief or a ritual starts from it and reads only what is new.
+trigger: >-
+  Scheduled daily, or on demand before a meeting about a topic.
+inputs:
+- name: period
+  description: when this run was filed
+outcomes:
+- UPDATED
+- NOTHING_NEW
+- FAILED_VISIBLE
+roles:
+  recorder:
+    kind: agent
+steps:
+- step: 1
+  name: update
+  role: recorder
+  purpose: Fold what is new for each listed topic into its record, once.
+  entry_check: The node's topics.yaml lists at least one topic.
+  inputs: topics.yaml; the inbox day logs and the meetings folder the node's settings name.
+  definition_of_done: >-
+    Every listed topic was updated, had nothing new, or has an earlier revision still waiting to be
+    delivered. topics/last-run.json says which, with a reason for any failure.
+  validation: The checker refuses a topic that failed or was never updated.
+  write_back: One memory_revise outbox line per changed topic, by `agentic-co topic update --all`
+  common_mistakes:
+  - Editing a record by hand with `memory revise`. The update verb is what keeps inputs from being applied twice.
+  - Treating `in_flight` as a failure. The drainer has not answered yet; the next run settles it.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co topic check
+    timeout_s: 60
+proposals: []

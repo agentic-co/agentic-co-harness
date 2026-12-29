@@ -1,0 +1,91 @@
+# Topic records
+
+A topic is a vendor, a project or a workstream. Its record is one shared memory
+item on the node's hub, revised in place as new chat threads, tickets and
+meetings arrive. A brief or a ritual reads the record and only then looks for
+what is newer.
+
+## Set up
+
+1. Turn on memory writes ([install](install.md#memory-writes-optional)). The hub
+   and its drainer must know the `memory_revise` verb.
+2. Create the record once (`agentic-co memory remember`), deliver it, and take its
+   id from `agentic-co memory search`.
+3. List the topic in `topics.yaml`, beside the node's task store:
+
+```yaml
+topics:
+  - slug: vendor-alpha
+    title: Vendor Alpha
+    item_id: mem-0123456789ab
+    match:                         # any one of these is enough
+      containers: [C0EXAMPLE]      # inbox container ids
+      ticket_keys: [EXM-12]
+      ticket_prefixes: [ALPHA]     # ALPHA-1, ALPHA-2, ...
+      terms: [Vendor Alpha]        # whole words, in a summary or a meeting
+```
+
+4. Say what feeds it, in `config.yaml`:
+
+```yaml
+extensions: [agentco_harness.ext.topic_memory]
+extension_settings:
+  topic_memory:
+    inboxes: [inbox-slack.yaml]    # inbox triage configs; their day logs are read
+    meetings_dir: meetings         # optional
+    link_limit: 40                 # links kept per section
+    lookback_days: 14              # how far back day logs are read
+    max_inputs: 60                 # per topic per run; the rest wait
+    model_tier: worker
+    timeout_s: 600
+```
+
+Give paths in full: a relative one is read from the directory the command runs in.
+
+`meetings_dir` is this node's own folder, one sub-folder per meeting holding
+`meeting.json` (a `title`, optionally a start time) and `summary.json` (any
+shape; its text is read). A folder with no summary yet is looked at again. Nothing
+outside the folder is opened, so put only this company's meetings in it.
+
+## Use
+
+```sh
+agentic-co topic list
+agentic-co topic show vendor-alpha              # the record on the hub
+agentic-co topic show vendor-alpha --refresh    # update first, then show
+agentic-co topic update --all
+agentic-co recurring add "Topic records" --every 1d --type topic_record_update
+```
+
+An update only queues a revision; the drainer publishes it, and the next run
+reads the receipt. Until then the topic is `in_flight` and nothing else is pushed
+for it. A refused revision (the record changed meanwhile, or the hub said no)
+keeps its inputs for the next run.
+
+As a ritual source ([the ritual settings](../asops/company-rituals/)):
+
+```yaml
+extension_settings:
+  ritual:
+    sources:
+      - {name: vendor-alpha, kind: command, argv: [agentic-co, -c, /path/to/node/config.yaml, topic, show, vendor-alpha]}
+```
+
+## The record
+
+`Owner notes`, `State`, `Open actions`, `Open questions`, `People`, `Meetings`,
+`Threads`, `Tickets`. Write corrections under **Owner notes**: they are kept
+exactly and are not sent to the model. `People` is kept too. The model writes only
+`State`, `Open actions` and `Open questions`; code writes the links. To keep the
+record under 20,000 characters the oldest links go first.
+
+## Limits
+
+- Inputs come from the inbox's day logs, so only messages the triage saw start an
+  update. Your own messages are read when they are replies in a matched thread.
+- A thread's replies are fetched only in containers the inbox allowlists. The
+  message that started a thread is known by the inbox's paraphrase only.
+- The record holds permalinks. A clean-room list that names your chat host under
+  `internal_domains` refuses the whole revision (`clean_room_refused`).
+- Message and meeting text is held in memory and never written. A model line that
+  repeats eight words of it is withheld.

@@ -4036,6 +4036,127 @@ def memory_revise_cmd(ctx, item_id, expected_version, title, body, body_file, ki
                f"{'queued' if res.written else 'already queued'}: {out['line_id']}")
 
 
+@main.group("topic")
+def topic_group():
+    """Topic records: one running record per topic on the hub (docs/topics.md).
+
+    The topics are listed in `topics.yaml` beside the node's task store."""
+
+
+def _topics(ctx):
+    from . import topics as topics_mod
+    from .ext import topic_memory
+
+    config = Config.load(ctx.obj["config_path"])
+    try:
+        return config, topic_memory.configured_topics(config)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+
+
+def _topic(listed, slug: str):
+    found = next((t for t in listed if t.slug == slug), None)
+    if found is None:
+        known = ", ".join(t.slug for t in listed) or "none"
+        raise click.ClickException(f"unknown topic {slug!r} (known: {known})")
+    return found
+
+
+def _topic_update(config, slug):
+    from . import topics as topics_mod
+    from .ext import topic_memory
+
+    try:
+        return topic_memory.update(config, slug)
+    except topics_mod.TopicError as e:
+        raise click.ClickException(str(e))
+
+
+def _topic_line(r) -> str:
+    bits = [f"{r.slug}: {r.status}"]
+    if r.inputs:
+        bits.append(f"{r.inputs} input(s)")
+    if r.reason:
+        bits.append(r.reason)
+    if r.last:
+        bits.append(f"previous revision {r.last}")
+    return ", ".join(bits)
+
+
+@topic_group.command("list")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def topic_list_cmd(ctx, as_json):
+    """The topics this node keeps a record for."""
+    _config, listed = _topics(ctx)
+    if as_json:
+        click.echo(json.dumps([{"slug": t.slug, "title": t.title, "item_id": t.item_id} for t in listed]))
+        return
+    for t in listed:
+        click.echo(f"{t.slug}  {t.item_id}  {t.title}")
+    if not listed:
+        click.echo("no topics")
+
+
+@topic_group.command("show")
+@click.argument("slug")
+@click.option("--refresh", is_flag=True, help="Run the update first.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def topic_show_cmd(ctx, slug, refresh, as_json):
+    """Print one topic's record as the hub holds it."""
+    from . import memory as memory_mod
+
+    config, listed = _topics(ctx)
+    topic = _topic(listed, slug)
+    failed = False
+    if refresh:
+        for r in _topic_update(config, slug):
+            failed = failed or r.status == "failed"
+            click.echo(_topic_line(r), err=True)
+            if r.status == "pushed":
+                click.echo("queued; the record below changes once the drainer publishes it", err=True)
+    item = _memory_read(ctx, memory_mod.get, topic.item_id)
+    click.echo(json.dumps(item, indent=2) if as_json else item.get("body", ""))
+    if failed:
+        ctx.exit(1)
+
+
+@topic_group.command("update")
+@click.argument("slug", required=False)
+@click.option("--all", "every", is_flag=True, help="Every listed topic.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def topic_update_cmd(ctx, slug, every, as_json):
+    """Fold new threads, tickets and meetings into the record(s)."""
+    if bool(slug) == every:
+        raise click.UsageError("give one topic slug, or --all")
+    config, _listed = _topics(ctx)
+    results = _topic_update(config, slug)
+    if as_json:
+        click.echo(json.dumps([r.to_dict() for r in results]))
+    else:
+        for r in results:
+            click.echo(_topic_line(r))
+    if any(r.status == "failed" for r in results):
+        ctx.exit(1)
+
+
+@topic_group.command("check")
+@click.pass_context
+def topic_check_cmd(ctx):
+    """Exit 1 unless every listed topic's last update ran without failing."""
+    from .ext import topic_memory
+
+    config, _listed = _topics(ctx)
+    problems = topic_memory.last_failures(config)
+    for p in problems:
+        click.echo(p)
+    if problems:
+        ctx.exit(1)
+    click.echo("ok")
+
+
 from .partition import partition_group  # noqa: E402
 
 main.add_command(partition_group)
