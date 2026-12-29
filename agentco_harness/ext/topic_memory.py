@@ -20,8 +20,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -29,8 +30,9 @@ from .. import memory, topics
 from ..clean_room import CleanRoomRefused, CleanRoomUnavailable
 from ..filelock import lock_exclusive, unlock
 from ..hub_client import HubRefusal, HubUnreachable, client_from_config
-from ..inbox.brief import _clean, _words, shares_verbatim_span
+from ..inbox.brief import _clean, _words, parse_ts, shares_verbatim_span
 from ..inbox.daily import _atomic_write, _read_json
+from ..inbox.triage import item_key
 from ..inbox.handler import InboxConfig, build_inbox_adapter, load_inbox_config
 from ..outbox import Outbox, OutboxRefused
 from ..owed_sources import ContextUnavailable, ItemRef, get_owed_source
@@ -42,6 +44,9 @@ MODEL_SECTIONS = ("State", "Open actions", "Open questions")
 LINK_SECTIONS = ("Meetings", "Threads", "Tickets")
 NOT_REACHED = "Not reached"
 LAYOUT = ("Owner notes", *MODEL_SECTIONS, "People", *LINK_SECTIONS, NOT_REACHED)
+#: The listed containers are swept for the owner's own messages this often.
+SWEEP_EVERY = timedelta(hours=20)
+QUEUED = "queued, not yet on the hub"
 #: Why a source is not reached. The first two are looked at again on every run;
 #: the others stay in the record until that source is read.
 BAD_CONFIG = "its inbox config cannot be loaded"
@@ -77,6 +82,7 @@ class Settings:
     model_tier: str = "worker"
     timeout_s: int = 600
     ask_links: int = 6
+    wait_s: int = 30  # how long `show --refresh` and `ask` wait for the drainer
 
 
 def settings(config: Any) -> Settings:
@@ -97,7 +103,10 @@ def settings(config: Any) -> Settings:
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise topics.TopicError(f"{SETTINGS_KEY}.{key} must be a positive integer")
         values[key] = value
-    return Settings(**values)
+    wait = raw.get("wait_s", Settings.wait_s)
+    if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
+        raise topics.TopicError(f"{SETTINGS_KEY}.wait_s must be 0 or more seconds")
+    return Settings(**values, wait_s=wait)
 
 
 def configured_topics(config: Any) -> list[topics.Topic]:
@@ -343,7 +352,7 @@ def default_reader(source: Source, ref: ItemRef, now: datetime) -> list[dict]:
     wider = dataclasses.replace(inbox, adapter_options={**inbox.adapter_options, "thread_ttl_days": 36500})
     adapter = build_inbox_adapter(wider, run, None, now)  # type: ignore[arg-type]
     adapter.containers(list(inbox.allowlist))
-    got, _expired = adapter.fetch_threads([(ref.container, anchor)])
+    got, _expired = adapter.fetch_threads([(ref.container, anchor)], include_parent=True)
     if not got:
         raise NotImplementedError(inbox.source)
     return [{"who": i.author_name or i.author, "ts": i.ts, "text": i.text} for i in got]
@@ -352,11 +361,75 @@ def default_reader(source: Source, ref: ItemRef, now: datetime) -> list[dict]:
 Reader = Callable[[Source, ItemRef, datetime], list]
 
 
+def default_sweeper(source: Source, containers: set[str], since: datetime, now: datetime) -> list:
+    """The messages of the listed containers since `since`, through the inbox's
+    adapter with no watermark store."""
+    import importlib
+
+    from ..owed import open_feed
+
+    inbox = source.inbox
+    assert inbox is not None
+    module = importlib.import_module(f".{inbox.source}_inbox", __package__)
+    adapter = build_inbox_adapter(inbox, open_feed(inbox)(module.OUTPUT_SCHEMA), None, now)  # type: ignore[arg-type]
+    out: list = []
+    for container in adapter.containers(list(inbox.allowlist)):
+        if container.id in containers:
+            out += adapter.fetch(container, f"{since.timestamp():.6f}")[0]
+    return out
+
+
+Sweeper = Callable[[Source, set, datetime, datetime], list]
+
+
+def sweep(topic: topics.Topic, st: Settings, sources: list[Source], state: topics.TopicState,
+          now: datetime, sweeper: Sweeper, notes: dict[str, str]) -> tuple[list, set[str]]:
+    """The owner's own messages in the topic's listed containers, which the
+    triage never logs. Once a day. What is found waits in `<slug>.sweep.json`
+    (ids and links, no text) until it is in the record. Returns (entries,
+    labels read)."""
+    path = state.dir / f"{topic.slug}.sweep.json"
+    data = _read_json(path, {})
+    data = data if isinstance(data, dict) else {}
+    seen = state.seen()
+    pending = {k: v for k, v in (data.get("pending") or {}).items() if k not in seen}
+    last = parse_ts(str(data.get("at") or ""))
+    read: set[str] = set()
+    if last is None or now - last >= SWEEP_EVERY:
+        oldest = now - timedelta(days=st.lookback_days)
+        since = max(oldest, last - timedelta(hours=1)) if last else oldest
+        complete = True
+        for source in sources:
+            inbox = source.inbox
+            listed = set(topic.containers) & set(inbox.allowlist) if inbox else set()
+            if not listed:
+                continue
+            try:
+                items = sweeper(source, listed, since, now)
+            except Exception:  # noqa: BLE001 - reason only; swept again next run
+                notes[source.label] = READ_FAILED
+                complete = False
+                continue
+            read.add(source.label)
+            for item in items:
+                key = item_key(item)
+                if item.author == inbox.user_id and key not in seen:
+                    pending[key] = {
+                        "item_key": key, "source": inbox.source, "container": item.container_id,
+                        "container_kind": item.container_kind, "ts": item.ts, "thread_ts": item.thread_ts,
+                        "permalink": item.permalink, "author": item.author, "summary": "",
+                        "label_of": source.label}
+        if complete:
+            data["at"] = now.isoformat()
+    _atomic_write(path, json.dumps({"at": data.get("at", ""), "pending": pending}, indent=1, sort_keys=True))
+    return list(pending.values()), read
+
+
 # -- inputs -----------------------------------------------------------------------
 
 
 def collect(topic: topics.Topic, st: Settings, sources: list[Source], seen: set[str], now: datetime,
-            notes: dict[str, str]) -> tuple[list[tuple[Source, dict]], list[topics.Meeting]]:
+            notes: dict[str, str], swept: list = ()) -> tuple[list[tuple[Source, dict]], list[topics.Meeting]]:
     """Unseen inputs for one topic, oldest first, at most `max_inputs`. What
     cannot be looked at is written into `notes` (label -> reason)."""
     entries: dict[str, tuple[Source, dict]] = {}
@@ -373,6 +446,9 @@ def collect(topic: topics.Topic, st: Settings, sources: list[Source], seen: set[
             if (str(entry.get("source", "")).split(":")[0] == inbox.source and key not in seen
                     and topic.matches_entry(entry)):
                 entries[key] = (source, entry)
+        for entry in swept:
+            if entry.get("label_of") == source.label and entry["item_key"] not in seen:
+                entries.setdefault(entry["item_key"], (source, entry))
     meetings: list[topics.Meeting] = []
     if st.meetings_dir:
         try:
@@ -511,6 +587,7 @@ def update_topic(
     model: Optional[Callable[[str], str]] = None,
     client: Any = None,
     reader: Reader = default_reader,
+    sweeper: Optional[Sweeper] = None,
 ) -> Result:
     now = now or datetime.now(timezone.utc)
     st = settings(config)
@@ -520,12 +597,13 @@ def update_topic(
         lock_exclusive(handle)
         try:
             return _update(config, st, topic, state, task_id, now,
-                           model or default_model(config, task_id, st), client, reader)
+                           model or default_model(config, task_id, st), client, reader,
+                           sweeper or default_sweeper)
         finally:
             unlock(handle)
 
 
-def _update(config, st, topic, state, task_id, now, model, client, reader) -> Result:
+def _update(config, st, topic, state, task_id, now, model, client, reader, sweeper) -> Result:
     outbox = Outbox(config.outbox, store_dir=topics.node_dir(config))
     settled, why = topics.reconcile(state, outbox.path)
     if settled == "pending":
@@ -539,7 +617,8 @@ def _update(config, st, topic, state, task_id, now, model, client, reader) -> Re
     def done(status: str, reason: str = "", inputs: int = 0) -> Result:
         return Result(topic.slug, status, reason, inputs, last, tuple(missed))
 
-    rows, meetings = collect(topic, st, sources, state.seen(), now, notes)
+    swept, swept_labels = sweep(topic, st, sources, state, now, sweeper, notes)
+    rows, meetings = collect(topic, st, sources, state.seen(), now, notes, swept)
     meetings = fit_meetings(meetings)
     count = len(rows) + len(meetings)
     try:
@@ -559,7 +638,7 @@ def _update(config, st, topic, state, task_id, now, model, client, reader) -> Re
 
     messages, texts, retry, read = fetch_messages(rows, now, reader, notes)
     rows = [r for r in rows if r[1]["item_key"] not in retry]
-    missed = not_reached(old_chunk, sources, notes, read)
+    missed = not_reached(old_chunk, sources, notes, read | swept_labels)
     old_missed = [ln[2:] for ln in old_chunk.splitlines() if ln.startswith("- ")]
     merging = bool(rows or meetings)
     if not merging and missed == old_missed:
@@ -638,6 +717,29 @@ def last_failures(config: Any) -> list[str]:
     return problems
 
 
+def wait_for_hub(config: Any, topic: topics.Topic, *, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic) -> str:
+    """Wait up to `wait_s` for the drainer's answer on the revision in flight.
+    Returns "" when nothing is left waiting and it was accepted, else `QUEUED`
+    or what became of it."""
+    st = settings(config)
+    state = topics.TopicState(topics.node_dir(config), topic.slug)
+    outbox = Outbox(config.outbox, store_dir=topics.node_dir(config)).path
+    deadline = clock() + st.wait_s
+    while True:
+        with open(state.lock_path, "a+") as handle:
+            lock_exclusive(handle)
+            try:
+                settled, why = topics.reconcile(state, outbox)
+            finally:
+                unlock(handle)
+        if settled != "pending":
+            return "" if settled in ("published", "none") else f"revision {settled}: {why}"
+        if clock() >= deadline:
+            return QUEUED
+        sleep(min(1.0, max(0.0, deadline - clock())))
+
+
 # -- ask -----------------------------------------------------------------------------
 
 
@@ -650,6 +752,7 @@ class Answer:
     claims: list = dataclasses.field(default_factory=list)  # [{claim, link}]
     not_reached: list = dataclasses.field(default_factory=list)
     reason: str = ""
+    note: str = ""  # where this run's own revision stands, when not on the hub
     record_updated_at: str = ""
 
     def to_dict(self) -> dict:
@@ -790,6 +893,7 @@ def ask(
     model: Optional[Callable[[str], str]] = None,
     client: Any = None,
     reader: Reader = default_reader,
+    sweeper: Optional[Sweeper] = None,
 ) -> Answer:
     """Answer a question from a topic's record, reading the linked sources when
     the record does not hold every word the question turns on. Nothing read from
@@ -815,7 +919,9 @@ def ask(
         answer.topic = topic.slug
         model = model or default_model(config, task_id, st)
         refreshed = update_topic(config, topic, task_id=task_id, now=now, model=model, client=client,
-                                 reader=reader)
+                                 reader=reader, sweeper=sweeper)
+        if refreshed.status in ("pushed", "in_flight"):
+            answer.note = wait_for_hub(config, topic)
         item = memory.get(client, topic.item_id)
     except HubUnreachable:
         answer.reason = "hub_unreachable"

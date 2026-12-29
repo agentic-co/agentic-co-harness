@@ -324,7 +324,7 @@ class TeamsInboxAdapter:
     # -- tracked threads ------------------------------------------------------
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """Replies for tracked (channel container, parent message id) pairs.
 
@@ -367,8 +367,27 @@ class TeamsInboxAdapter:
                     break
             items.sort(key=lambda i: _num(i.ts))
             self._advance(cid, anchor, eff, items, None)
+            if include_parent:
+                parent = self._parent(cid, anchor)
+                if parent is not None:
+                    items.insert(0, parent)
             out.extend(items)
         return out, expired
+
+    def _parent(self, cid: str, anchor: str) -> InboxItem | None:
+        """The channel message ``anchor``: replies do not include it, so the
+        top-level messages from just before its creation are read for it."""
+        floor = max(Decimal(0), _num(self._anchor_floor(anchor)) - 1)
+        page: str | None = None
+        for _ in range(self._max_pages):
+            data = self._call(self._channel_prompt(cid, None, floor, page))
+            for row in data["items"]:
+                if isinstance(row, dict) and row.get("id") == anchor:
+                    return self.map_row(row, cid)
+            page = data.get("next_cursor") or None
+            if not page:
+                break
+        return None
 
     # -- mentions sweep -------------------------------------------------------
 

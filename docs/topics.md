@@ -39,6 +39,7 @@ extension_settings:
     model_tier: worker
     timeout_s: 600
     ask_links: 6                   # links `ask` may open for one question
+    wait_s: 30                     # how long `show --refresh` and `ask` wait for the drainer
 ```
 
 Give paths in full: a relative one is read from the directory the command runs in.
@@ -102,12 +103,31 @@ exactly and are not sent to the model. `People` is kept too. The model writes on
 `State`, `Open actions` and `Open questions`; code writes the links. To keep the
 record under 20,000 characters the oldest links go first.
 
+## What starts an update
+
+A message the inbox triage logged, a meeting in the folder, or the daily sweep.
+
+The triage does not log your own messages, so **a conversation where only you
+posted starts no update until the daily run sweeps the topic's listed
+containers**. Once a day, each container under `match.containers` that an inbox
+allowlists is read for your messages, back to the last sweep (the first time,
+`lookback_days`). The sweep does not find:
+
+- your reply in an older thread that the channel history does not list;
+- anything in a container the topic does not list (a term or ticket match alone
+  sweeps nothing);
+- your messages in Teams `chats`, which the adapter cannot read by sender.
+
+Once a thread is matched by any message in it, it is read whole, your replies
+and the first message included.
+
 ## Limits
 
-- Inputs come from the inbox's day logs, so only messages the triage saw start an
-  update. Your own messages are read as part of a matched thread.
 - Threads are read only in containers the inbox allowlists.
+- Message and meeting text is held in memory and never written by this feature.
+  The model run that reads it saves no session and runs no hooks; the feed runs
+  that fetch it save no session. Hooks configured on the machine still run during
+  feed runs, and a hook that logs tool results would log what was read.
+- A model line that repeats eight words of a source is withheld.
 - The record holds permalinks. A clean-room list that names your chat host under
   `internal_domains` refuses the whole revision (`clean_room_refused`).
-- Message and meeting text is held in memory and never written. A model line that
-  repeats eight words of it is withheld.

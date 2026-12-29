@@ -436,7 +436,7 @@ class GithubInboxAdapter:
     # -- tracked loops --------------------------------------------------------
 
     def fetch_threads(
-        self, pairs: list[tuple[str, str]]
+        self, pairs: list[tuple[str, str]], *, include_parent: bool = False
     ) -> tuple[list[InboxItem], list[tuple[str, str]]]:
         """No reply threads the ledger can follow: loops only age out (the ledger closes
         them when a later own comment on the same PR/issue arrives). A pair older than

@@ -22,6 +22,7 @@ def test_topic_list_show_update_cli(tmp_path, monkeypatch):
     try:
         monkeypatch.setenv("AGENTCO_HUB_SECRET", SECRET)
         node = Node(tmp_path, hub_url=url)
+        monkeypatch.setattr(topic_memory, "default_sweeper", lambda *a: [])
         r = run(node, "list")
         assert r.exit_code == 0 and "vendor-alpha  mem-1  Vendor Alpha" in r.output
         r = run(node, "show", "vendor-alpha")
@@ -40,7 +41,7 @@ def test_topic_list_show_update_cli(tmp_path, monkeypatch):
         monkeypatch.setattr(topic_memory, "update", lambda config, slug=None: called.append(slug) or [
             topic_memory.Result(slug, "pushed", inputs=1)])
         r = run(node, "show", "vendor-alpha", "--refresh")
-        assert r.exit_code == 0 and called == ["vendor-alpha"] and "queued" in r.output
+        assert r.exit_code == 0 and called == ["vendor-alpha"], r.output
     finally:
         srv.shutdown()
         srv.server_close()

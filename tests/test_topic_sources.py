@@ -78,6 +78,6 @@ def test_a_source_with_no_reader_is_applied_and_named(tmp_path):
         raise NotImplementedError
 
     result = topic_memory.update_topic(node.config, node.topic(), now=NOW, model=node.model,
-                                       client=node.hub, reader=reader)
+                                       client=node.hub, reader=reader, sweeper=node.sweeper)
     assert (result.status, result.inputs) == ("pushed", 1)
     assert "slack (inbox): no reader for its threads, summaries only" in node.body()

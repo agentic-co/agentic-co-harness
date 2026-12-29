@@ -1365,6 +1365,7 @@ def run_claude_task(
 
 #: No built-in tools and no MCP server: the child can only answer in text.
 NO_TOOL_ARGS = ("--tools", "", "--strict-mcp-config")
+NO_RECORD_ARGS = ("--no-session-persistence", "--safe-mode")
 
 
 def run_claude_text_only(
@@ -1378,9 +1379,11 @@ def run_claude_text_only(
     """`run_claude_task` for a prompt that carries untrusted text.
 
     Same metered boundary, same env and identity, but the child is given no tools at all, so
-    nothing the text says can make it read, write or send anything.
+    nothing the text says can make it read, write or send anything. The text is not kept
+    either: no session is saved, and safe mode keeps the machine's hooks (which may log a
+    prompt) out of a run that has no tool for them to guard. Managed policy still applies.
     """
-    cmd = [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS]
+    cmd = [*_base_cmd(claude_bin, max_turns, model), *NO_TOOL_ARGS, *NO_RECORD_ARGS]
     return _run_proc(cmd, prompt, timeout, claude_bin, cwd=cwd)
 
 

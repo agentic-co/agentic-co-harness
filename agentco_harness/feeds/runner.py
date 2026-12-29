@@ -41,6 +41,7 @@ def build_command(profile: FeedProfile) -> list[str]:
     return [
         *account_launcher(profile.workdir),
         "claude", "-p",
+        "--no-session-persistence",  # what is read must not be kept in a transcript
         "--allowedTools", ",".join(profile.allowed_tools),
         "--disallowedTools", ",".join(profile.denied_tools),
         "--output-format", "json",

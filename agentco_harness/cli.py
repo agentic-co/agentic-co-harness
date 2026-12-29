@@ -4106,6 +4106,7 @@ def topic_list_cmd(ctx, as_json):
 def topic_show_cmd(ctx, slug, refresh, as_json):
     """Print one topic's record as the hub holds it."""
     from . import memory as memory_mod
+    from .ext import topic_memory
 
     config, listed = _topics(ctx)
     topic = _topic(listed, slug)
@@ -4114,8 +4115,10 @@ def topic_show_cmd(ctx, slug, refresh, as_json):
         for r in _topic_update(config, slug):
             failed = failed or r.status == "failed"
             click.echo(_topic_line(r), err=True)
-            if r.status == "pushed":
-                click.echo("queued; the record below changes once the drainer publishes it", err=True)
+            if r.status in ("pushed", "in_flight"):
+                waited = topic_memory.wait_for_hub(config, topic)
+                if waited:
+                    click.echo(waited, err=True)
     item = _memory_read(ctx, memory_mod.get, topic.item_id)
     click.echo(json.dumps(item, indent=2) if as_json else item.get("body", ""))
     if failed:
@@ -4168,6 +4171,8 @@ def topic_ask_cmd(ctx, question, slug, as_json):
             click.echo(f"- {c['claim']}  [{c['link']}]")
         for line in answer.not_reached:
             click.echo(f"not reached: {line}")
+        if answer.note:
+            click.echo(f"note: {answer.note}")
         if answer.reason and answer.status != "failed":
             click.echo(f"note: {answer.reason}")
         click.echo(f"as of {answer.as_of}" + (f" (topic {answer.topic})" if answer.topic else ""))

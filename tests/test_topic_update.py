@@ -181,7 +181,7 @@ def test_an_old_thread_is_read_through_the_real_adapter_with_no_watermark(node, 
     node.entry(1, thread=old)
     result = topic_memory.update_topic(node.config, node.topic(), model=node.model, client=node.hub, now=NOW)
     assert (result.status, result.not_reached) == ("pushed", ())
-    assert old in prompts[0] and "the parent message and every reply" in prompts[0]
+    assert any(old in p and "the parent message and every reply" in p for p in prompts)
     assert "the owner answered here" in node.model.prompts[0]
     assert not list(node.root.rglob("watermarks.json"))
 
@@ -195,3 +195,94 @@ def test_what_does_not_fit_one_run_waits_for_the_next(node, monkeypatch):
     assert node.update().inputs == 1
     node.drain()
     assert node.update().status == "nothing_new"
+
+
+def test_the_owners_own_messages_are_swept_once_a_day(node):
+    from datetime import timedelta
+
+    from agentco_harness.inbox.model import InboxItem
+    from tests.topic_fixtures import NOW
+
+    def message(author, ts):
+        return InboxItem(source="slack", container_id="C0ALPHA", container_kind="channel", author=author,
+                         ts=ts, permalink=f"{BASE}/C0ALPHA/p{ts.replace('.', '')}", text="not kept on disk")
+
+    node.swept = [message("UOWNER", "1894600000.000100"), message("U1", "1894600001.000100")]
+    assert node.update().inputs == 1  # only the owner's: others come from the day logs
+    ((label, containers, since),) = node.sweeps
+    assert (label, containers) == ("slack (inbox)", {"C0ALPHA"}) and since == NOW - timedelta(days=14)
+    assert node.reader.calls[0][1].item_ts == "1894600000.000100"
+    assert "p1894600000000100" in node.body() and "not kept on disk" not in node.disk_text()
+
+    node.drain("refused", "work_conflict")
+    node.swept = []
+    assert node.update(now=NOW + timedelta(hours=1)).inputs == 1  # kept although not swept again
+    assert len(node.sweeps) == 1
+    node.drain()
+    assert node.update(now=NOW + timedelta(hours=25)).status == "nothing_new"
+    assert node.sweeps[-1][2] == NOW - timedelta(hours=1)  # only since the last sweep
+
+
+def test_waiting_for_the_drainer(node):
+    node.entry(1)
+    node.update()
+    ticks = iter(range(100))
+    topic = node.topic()
+    assert topic_memory.wait_for_hub(node.config, topic) == topic_memory.QUEUED  # wait_s is 0
+    node.config_path.write_text(node.config_path.read_text().replace("wait_s: 0", "wait_s: 30"))
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 2:
+            node.drain()
+
+    assert topic_memory.wait_for_hub(node.config, topic, sleep=sleep, clock=lambda: next(ticks)) == ""
+    assert len(slept) == 2 and not inflight(node).exists()
+
+
+def test_neither_model_nor_feed_run_keeps_a_transcript(monkeypatch, tmp_path):
+    from agentco_harness import executor
+    from agentco_harness.feeds import build_command, load_profile
+    from agentco_harness.feeds.profile import TEMPLATES_DIR
+
+    seen = {}
+    monkeypatch.setattr(executor, "_run_proc", lambda cmd, *a, **k: seen.setdefault("cmd", cmd))
+    executor.run_claude_text_only("thread text")
+    assert {"--no-session-persistence", "--safe-mode"} <= set(seen["cmd"])
+    profile = load_profile(sorted(TEMPLATES_DIR.glob("*.yaml"))[0])
+    assert "--no-session-persistence" in build_command(profile)
+
+
+def test_the_first_message_of_a_thread_reaches_the_model():
+    """`include_parent`: Slack keeps the row it was skipping; Teams reads for it."""
+    from agentco_harness.ext.slack_inbox import SlackInboxAdapter
+    from agentco_harness.ext.teams_inbox import TeamsInboxAdapter
+    from agentco_harness.feeds import FeedResult
+
+    def row(i, ts, text):
+        return {"id": i, "author": "U1", "author_id": "u1", "ts": ts, "permalink": "", "web_url": "",
+                "text": text}
+
+    rows = [row("1894600000.000100", "1894600000.000100", "the first message"),
+            row("r", "1894600005.000100", "a reply")]
+    slack = SlackInboxAdapter(user_id="UOWNER", allowlist=["C0ALPHA"], clock=lambda: 1894600100.0,
+                              feed_run=lambda p: FeedResult({"items": rows}))
+    pairs = [("C0ALPHA", "1894600000.000100")]
+    assert [i.text for i in slack.fetch_threads(pairs)[0]] == ["a reply"]
+    slack = SlackInboxAdapter(user_id="UOWNER", allowlist=["C0ALPHA"], clock=lambda: 1894600100.0,
+                              feed_run=lambda p: FeedResult({"items": rows}))
+    assert [i.text for i in slack.fetch_threads(pairs, include_parent=True)[0]] == ["the first message", "a reply"]
+
+    channel = "team:00000000-0000-0000-0000-000000000000/channel:19:abc@thread.tacv2"
+    anchor = "1894600000000"
+
+    def feed(prompt):
+        if "parentMessageId: " in prompt:
+            return FeedResult({"items": [row("1894600005000", "2030-01-15T00:00:05Z", "a reply")]})
+        return FeedResult({"items": [row(anchor, "2030-01-14T23:59:00Z", "the first message")]})
+
+    teams = TeamsInboxAdapter(user_id="owner@example.com", user_name="Ana Owner", allowlist=[channel], feed_run=feed,
+                              clock=lambda: 1894700000.0)
+    texts = [i.text for i in teams.fetch_threads([(channel, anchor)], include_parent=True)[0]]
+    assert texts[0] == "the first message"

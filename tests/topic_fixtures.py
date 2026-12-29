@@ -72,7 +72,7 @@ class Node:
         inbox.write_text(yaml.safe_dump({
             "source": "slack", "user_id": "UOWNER", "allowlist": ["C0ALPHA"], "feed_profile": "profile.yaml",
             "output_dir": str(root / "out"), "state_dir": str(self.state)}))
-        settings = {"inboxes": [str(inbox)]}
+        settings = {"inboxes": [str(inbox)], "wait_s": 0}
         if meetings:
             settings["meetings_dir"] = str(self.meetings)
         cfg = {"tasks_path": str(root / "tasks.jsonl"),
@@ -87,6 +87,7 @@ class Node:
             "people": [], "internal_domains": []}))
         (root / "topics.yaml").write_text(yaml.safe_dump({"topics": topic_rows or [TOPIC]}))
         self.hub, self.model, self.reader = Hub(), Model(), Reader()
+        self.swept, self.sweeps = [], []
 
     @property
     def config(self):
@@ -115,7 +116,11 @@ class Node:
 
     def ask(self, question, slug=None, **kw):
         return topic_memory.ask(self.config, question, slug, now=NOW, model=self.model,
-                                client=self.hub, reader=self.reader, **kw)
+                                client=self.hub, reader=self.reader, sweeper=self.sweeper, **kw)
+
+    def sweeper(self, source, containers, since, now):
+        self.sweeps.append((source.label, containers, since))
+        return list(self.swept)
 
     def topic(self):
         return topics.load_topics(self.root / "topics.yaml")[0]
@@ -124,7 +129,7 @@ class Node:
         kw.setdefault("now", NOW)
         return topic_memory.update_topic(
             self.config, self.topic(), model=self.model, client=self.hub,
-            reader=self.reader, **kw)
+            reader=self.reader, sweeper=self.sweeper, **kw)
 
     def lines(self):
         p = self.root / "outbox.jsonl"
