@@ -73,10 +73,15 @@ def main(ctx, config: str | None):
     except Exception:      # noqa: BLE001 — every command re-loads and reports properly
         return
     if cfg.extensions:
-        from .extensions import load as _load_extensions
+        from .extensions import ExtensionError, load as _load_extensions
 
-        for name in _load_extensions(cfg.extensions):
-            click.echo(f"[extensions] loaded {name}", err=True)
+        try:
+            for name in _load_extensions(cfg.extensions):
+                click.echo(f"[extensions] loaded {name}", err=True)
+        except ExtensionError as e:
+            if ctx.invoked_subcommand != "sessions":
+                raise
+            ctx.obj["extension_error"] = e  # `sessions hook` must still exit 0
 
 
 @main.command()
@@ -4422,6 +4427,132 @@ def topic_check_cmd(ctx):
     if problems:
         ctx.exit(1)
     click.echo("ok")
+
+
+# --------------------------------------------------------------------------- #
+# sessions — file what a finished Claude Code session left unfiled (docs/sessions.md)
+# --------------------------------------------------------------------------- #
+
+
+@main.group("sessions")
+@click.pass_context
+def sessions_group(ctx):
+    """Claude Code sessions: find what they asked for that nothing filed."""
+    error = ctx.obj.get("extension_error")
+    if error and ctx.invoked_subcommand != "hook":
+        raise error
+
+
+def _proposal_line(n, c):
+    return f"{n}. [{c['kind']}] {c['title']}\n     \"{c['quote']}\"  (session {c['session']})"
+
+
+@sessions_group.command("sweep")
+@click.option("--since", default="24h", show_default=True, help="Only sessions active this recently.")
+@click.option("--session", "session_ref", default=None,
+              help="One session, by id or transcript path, without the idle wait.")
+@click.option("--dry-run", is_flag=True, help="Say what would be proposed or filed; write nothing.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def sessions_sweep(ctx, since, session_ref, dry_run, as_json):
+    """Read finished sessions and propose (or file) what was missed."""
+    from .ext import session_sweep as ss
+    config = Config.load(ctx.obj["config_path"])
+    try:
+        report = ss.sweep(config, since=since, session=session_ref, dry_run=dry_run)
+    except ss.SweepError as e:
+        raise click.ClickException(str(e))
+    if report.filed and not dry_run:
+        _work_sync(ctx, open_lifecycle(config.tasks_path))
+    if as_json:
+        click.echo(json.dumps(report.to_dict(), ensure_ascii=False))
+    else:
+        verb = "would be " if dry_run else ""
+        for n, c in enumerate(report.proposed, 1):
+            click.echo(f"{verb}proposed: {_proposal_line(n, c)}")
+        for c in report.filed:
+            click.echo(f"{verb}filed: {c.get('bead', '')} [{c['kind']}] {c['title']}")
+        click.echo(f"swept {report.swept}, proposed {len(report.proposed)}, filed {len(report.filed)}, "
+                   f"deferred {report.deferred}, failed {len(report.failed)}")
+        for label, counts in (("skipped", report.skipped), ("dropped", report.dropped)):
+            if counts:
+                click.echo(f"{label}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        for line in report.failed:
+            click.echo(f"failed, left for the next run: {line}", err=True)
+    if report.failed:
+        ctx.exit(1)
+
+
+@sessions_group.command("proposals")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def sessions_proposals(ctx, as_json):
+    """What the sweep found and is waiting for you to accept or dismiss."""
+    from .ext import session_sweep as ss
+    rows = ss.proposals(Config.load(ctx.obj["config_path"]))
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    for n, c in enumerate(rows, 1):
+        click.echo(_proposal_line(n, c))
+    if not rows:
+        click.echo("no proposals")
+
+
+def _settle(ctx, numbers, everything, *, accept):
+    from .ext import session_sweep as ss
+    if bool(numbers) == everything:
+        raise click.UsageError("give proposal numbers, or --all")
+    config = Config.load(ctx.obj["config_path"])
+    try:
+        said = ss.settle(config, None if everything else list(numbers), accept=accept)
+    except ss.SweepError as e:
+        raise click.ClickException(str(e))
+    for line in said:
+        click.echo(line)
+    if accept:
+        _work_sync(ctx, open_lifecycle(config.tasks_path))
+
+
+@sessions_group.command("accept")
+@click.argument("numbers", nargs=-1, type=int)
+@click.option("--all", "everything", is_flag=True)
+@click.pass_context
+def sessions_accept(ctx, numbers, everything):
+    """File proposals, by their number in `sessions proposals`."""
+    _settle(ctx, numbers, everything, accept=True)
+
+
+@sessions_group.command("dismiss")
+@click.argument("numbers", nargs=-1, type=int)
+@click.option("--all", "everything", is_flag=True)
+@click.pass_context
+def sessions_dismiss(ctx, numbers, everything):
+    """Drop proposals; they are not proposed again."""
+    _settle(ctx, numbers, everything, accept=False)
+
+
+@sessions_group.command("hook")
+@click.pass_context
+def sessions_hook(ctx):
+    """For Claude Code's Stop and SessionEnd hooks: reads the hook JSON, always exits 0."""
+    import contextlib
+    import io
+
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            payload = sys.stdin.read()
+            config = Config.load(ctx.obj["config_path"])
+            if not config.config_path:
+                return  # no node here: nothing to do and nowhere to log
+            from .ext import session_sweep as ss
+            error = ctx.obj.get("extension_error")
+            if error:
+                ss.log_line(config, f"extension not loaded: {error}")
+            ss.hook(config, payload)
+    except BaseException as e:  # noqa: BLE001 - a hook never disturbs the session
+        click.echo(f"sessions hook: {type(e).__name__}", err=True)
 
 
 from .partition import partition_group  # noqa: E402
