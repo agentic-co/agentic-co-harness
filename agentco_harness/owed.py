@@ -730,7 +730,8 @@ def attach(config, item_id: str, doc: dict, context: dict) -> str:
     if task is None or task.status not in _LIVE:
         return "item_closed"
     meta = meta_of(task)
-    texts = [m["text"] for m in context["thread"]["messages"]]
+    # The model was shown the scrubbed text, so a quote of it has to be caught too.
+    texts = [t for m in context["thread"]["messages"] for t in {m["text"], untrusted.scrub(m["text"])}]
 
     def paraphrased(text: str) -> str:   # evidence is a pointer, not a copy of somebody's message
         out = _line(text, 280)
