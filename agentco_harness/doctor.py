@@ -420,6 +420,23 @@ def _check_executor_account(config, info, warn) -> None:
                 return
 
 
+def _check_session_sweep(config, info, warn) -> None:
+    """Whether the session sweep is on, and can see its transcripts."""
+    from .ext import session_sweep as ss
+
+    try:
+        st = ss.settings(config)
+    except ss.SweepError as e:
+        warn(str(e))
+        return
+    try:
+        root = ss.projects_dir(config, st)
+        where = f"{root} {'exists' if root.is_dir() else 'does not exist'}"
+    except (OSError, RuntimeError):  # no home directory to look under
+        where = "cannot be resolved"
+    info(f"session sweep is {'on' if st.enabled else 'off'}; projects directory {where}")
+
+
 def collect(config_path: str) -> DoctorReport:
     """Run every check and return the classified report.
 
@@ -975,6 +992,9 @@ def collect(config_path: str) -> DoctorReport:
     # the damage lands one cycle after the pull and the fix is in config.
     _sec("executor.account")
     _check_executor_account(config, _info, _warn)
+
+    _sec("sessions.sweep")
+    _check_session_sweep(config, _info, _warn)
 
     _sec("hub.executor_dispatchable")
     hub = getattr(config, "hub", None)

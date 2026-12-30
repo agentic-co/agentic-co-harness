@@ -8,6 +8,10 @@ versioning.
 
 ### Added
 
+- Session sweep (`agentic-co sessions`, `ext/session_sweep.py`): reads finished Claude Code
+  sessions and proposes, or files, what they asked for that nothing filed, on a schedule or from
+  the Stop and SessionEnd hooks. Off by default; see [docs/sessions.md](docs/sessions.md).
+
 - `executor.account_workdir`: claude beads run under that directory's account environment
   (`direnv exec`), for a login whose credentials come from it. `doctor` mentions it when
   feeds use an account workdir and the executor does not.
