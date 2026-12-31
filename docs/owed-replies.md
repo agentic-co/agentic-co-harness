@@ -163,7 +163,7 @@ agentic-co sop activate owed-reply-draft 2    # or whatever version `revise` pri
 ```
 
 Placement is refused (the draft stays on the item, with the reason) when the draft tool's name has
-no `draft` in it, the profile does not allow it, or the profile allows any other tool whose name
+no `draft` in it or says it sends one (`send_draft`), the profile does not allow it, or the profile allows any other tool whose name
 looks like a write. `owed run --dry-run` says how many drafts would be placed.
 
 On the item, the first line of the draft section is `Draft is in <where>: <link>`, or
@@ -235,7 +235,8 @@ closes nothing.
 ## Limits
 
 - **The hub gets the item when it is filed, not the draft.** The hub has no call to update an
-  open item, so a draft added later is readable on the node only. (If the hub was unreachable at
+  open item, so a draft added later is readable on the node only, unless you asked for it by
+  answering the item ([work pickup](work-pickup.md#on-an-owed-reply-the-answer-is-the-instruction-for-the-draft)). (If the hub was unreachable at
   filing and the draft exists by the next sync, the draft goes up with the item.)
 - The draft, evidence and summaries are stored in the node's `tasks.jsonl`. Message text read for
   context is held in a mode-0600 file under `<node>/owed/` and removed when the run ends.

@@ -7,6 +7,10 @@ preparation runs under the `topic-reader` read-only policy, code work under the 
 ordinary executor, and only for an item this node wrote itself (`own_item`). A finished
 preparation is written on the item as an agent answer and waits for the owner; a
 finished code bead closes it; a failed bead leaves it open.
+
+On an owed-reply item with drafting on, the answer is not sorted: it is the owner's
+instruction for the reply draft (`owed`), which is saved unsent where placement allows
+and written back on the item.
 """
 
 from __future__ import annotations
@@ -17,7 +21,10 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional
 
+from .. import owed
+from ..backends import resolve
 from ..beads import Task, TaskStatus
+from ..clean_room import CleanRoomUnavailable, check
 from ..hub_client import HubRefusal, HubUnreachable, client_from_config
 from ..hub_sync import human_name, info_of, note_answers
 from ..lifecycle import open_lifecycle
@@ -26,6 +33,8 @@ from . import topic_actions, topic_memory
 SETTINGS_KEY = "work_pickup"
 CODE_AGENT = "claude"  # what a manually filed agent bead runs on
 MAX_PER_CYCLE = 5
+#: The hub refuses a longer answer.
+ANSWER_MAX = 2000
 #: Starts every answer the pickup writes, so none is read back as the owner's.
 AGENT_ANSWER = "[agent result]"
 #: `source` of a work item filed by the owner's session or an agent of this node.
@@ -34,6 +43,7 @@ OWN_SOURCES = ("work-cli", "manual")
 FOREIGN_MARKS = ("owed_reply", "ritual_key", "origin", "hub", "rca_for", "rca_root", "topic_action")
 _OPEN = (TaskStatus.PENDING, TaskStatus.BLOCKED, TaskStatus.IN_PROGRESS)
 _FAILED = (TaskStatus.FAILED, TaskStatus.VERIFY_FAILED, TaskStatus.CANCELLED, TaskStatus.SKIPPED)
+_ENDED = (TaskStatus.DONE, *_FAILED)
 #: An answer or item holding one of these stays with the owner, whatever the model says.
 OWNER_WORDS = re.compile(
     r"\b(?:send(?:s|ing)?|sent|post(?:s|ed|ing)?|publish(?:es|ed|ing)?|push(?:es|ed|ing)?|"
@@ -167,12 +177,129 @@ def _file(beads: Any, task: Task, item: str, answers: list[dict], work: str) -> 
         metadata=metadata)
 
 
+def _drafts_reply(config: Any, task: Task) -> bool:
+    """Whether an answer on this item is an instruction for its reply draft."""
+    if not owed.meta_of(task).get("conversation") or resolve(owed.BACKEND) is None:
+        return False
+    try:
+        cfg = owed.settings(config)
+    except owed.OwedError:
+        return False
+    return cfg.configured and cfg.drafting.enabled
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _instruction(task: Task) -> list[str]:
+    """Every answer the owner has given on the item, oldest first."""
+    return [str(a["text"]) + (f" [option: {a['option']}]" if a.get("option") else "")
+            for a in (task.metadata or {}).get("work_answers") or []
+            if isinstance(a, Mapping) and a.get("text")
+            and not str(a["text"]).startswith(AGENT_ANSWER)][-10:]
+
+
+def _draft_outcome(config: Any, meta: dict) -> tuple[dict, str, str]:
+    """(what to record, the first lines of the answer, the draft) from a finished draft run."""
+    status, placed = meta.get("status"), meta.get("placed") or {}
+    link = meta.get("link") or ""
+    if status == "ready" and meta.get("draft"):
+        live = not placed.get("stale")
+        if live and placed.get("ok"):
+            got = {"status": "placed", "where": placed["where"], "link": placed["link"]}
+            head = f"Draft saved unsent in {placed['where']}: {placed['link']}"
+        else:
+            reason = placed.get("detail") if live else ""
+            if not reason:
+                reason = ("the draft procedure has no place step"
+                          if owed.settings(config).placement.enabled else "placement is not enabled on this node")
+            got = {"status": "not_placed", "link": link, "reason": reason}
+            head = f"Draft written, not placed ({reason}). Nothing was sent."
+            if link:
+                head += f" Open: {link}"
+            old = meta.get("old_draft")
+            if old:
+                head += f"\nAn older draft may still be in {old['where']}; check it before sending."
+        return got, head, str(meta["draft"])
+    if status == "needs_human":
+        reason = str(meta.get("missing") or "")
+        return ({"status": "needs_you", "link": link, "reason": reason},
+                f"No draft: only you know this. Missing: {reason} Answer again with it.", "")
+    reason = str(meta.get("reason") or "the draft run ended without a draft")
+    return {"status": "failed", "link": link, "reason": reason}, f"No draft: {reason}. Answer again to retry.", ""
+
+
+def _draft_answer(config: Any, task: Task, head: str, draft: str) -> str:
+    """The answer to write, within the hub's limit and the node's clean-room list."""
+    text = f"{AGENT_ANSWER} {head}"
+    if draft:
+        full = f"{text}\n\n{draft}"
+        try:
+            if check(full, topic_actions._clean_room(config)):
+                full = f"{text}\n\nDraft text kept on the node: `agentic-co tasks show {task.id}`."
+        except CleanRoomUnavailable:
+            pass  # the node declares no list
+        text = full
+    if len(text) <= ANSWER_MAX:
+        return text
+    tail = f"… (cut; whole draft: `agentic-co tasks show {task.id}` on this node)"
+    return text[:ANSWER_MAX - len(tail)] + tail
+
+
+def _finish_draft(config: Any, beads: Any, task_id: str, dry_run: bool) -> Optional[str]:
+    """Write what became of a requested draft on its item, once its run has ended."""
+    task = beads.get(task_id)
+    state = _state(task)
+    draft = state.get("draft") or {}
+    if draft.get("status") != "drafting":
+        return None
+    parent = beads.get(draft.get("run") or "")
+    if parent is not None and parent.status not in _ENDED:
+        return None
+    got, head, text = _draft_outcome(config, owed.meta_of(task))
+    said = f"{task.id}: draft {got['status']}"
+    if dry_run:
+        return said
+    try:
+        _record(config, beads, task, _draft_answer(config, task, head, text))
+    except HubUnreachable:
+        return f"{task.id}: draft result not on the hub yet"
+    beads.annotate(task.id, {SETTINGS_KEY: {**_state(beads.get(task.id)),
+                                            "draft": {**draft, **got, "at": _now()}}})
+    return said
+
+
+def _request_draft(config: Any, beads: Any, task: Task, answers: list[dict], dry_run: bool) -> list[str]:
+    """Draft the reply as the owner's answer asks, now, and report it on the item."""
+    if dry_run:
+        return [f"{task.id}: draft, would draft the reply from your answer"]
+    state = {**_state(task), "class": "draft", "at": _now()}
+    try:
+        parent = owed.request_draft(config, task.id, instruction=_instruction(task))
+    except Exception as e:  # noqa: BLE001 - left unseen, so it is tried again
+        reason = str(e) if isinstance(e, owed.OwedError) else type(e).__name__
+        beads.annotate(task.id, {SETTINGS_KEY: {
+            **state, "draft": {"status": "not_filed", "reason": reason[:300], "at": state["at"]}}})
+        return [f"{task.id}: draft, but not filed: {reason}"]
+    state.update(seen=str(answers[-1].get("at")),
+                 draft={"run": parent.id, "status": "drafting", "at": state["at"]})
+    beads.annotate(task.id, {SETTINGS_KEY: state})
+    said = [f"{task.id}: draft, filed draft run {parent.id}"]
+    owed.work_run(config, parent.id)       # an unfinished run is reported on a later cycle
+    line = _finish_draft(config, beads, task.id, dry_run)
+    return said + ([line] if line else [])
+
+
 def run(config: Any, *, beads: Any = None, model: Optional[Callable[[str], str]] = None,
         dry_run: bool = False) -> tuple[list[str], bool]:
     """One pass. Returns what it did (or would do) and whether an item was closed."""
     beads = beads or open_lifecycle(config.tasks_path)
     said: list[str] = []
     closed = False
+    for task in _owned(config, beads):
+        line = _finish_draft(config, beads, task.id, dry_run)
+        said += [line] if line else []
     for task in _owned(config, beads):
         line, done = _finish(config, beads, task, dry_run)
         said += [line] if line else []
@@ -182,6 +309,10 @@ def run(config: Any, *, beads: Any = None, model: Optional[Callable[[str], str]]
     for task in _owned(config, beads):
         answers = _unseen(task)
         if not answers or calls >= MAX_PER_CYCLE:
+            continue
+        if _drafts_reply(config, task):
+            calls += 1
+            said += _request_draft(config, beads, task, answers, dry_run)
             continue
         data = {"title": task.title, "item": task.description or "",
                 "answers": [{"text": a.get("text"), "option": a.get("option")} for a in answers]}
@@ -202,7 +333,7 @@ def run(config: Any, *, beads: Any = None, model: Optional[Callable[[str], str]]
             kind, work = "owner_only", ""
         if work == "code" and not own_item(task):
             work = "prepare"  # someone else's text only ever reaches a read-only run
-        state = {**_state(task), "seen": str(answers[-1].get("at")), "class": kind}
+        state = {**_state(task), "seen": str(answers[-1].get("at")), "class": kind, "at": _now()}
         if kind == "act":
             if work == "prepare":
                 refusal = topic_actions.policy(config).refusal

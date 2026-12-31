@@ -8,6 +8,11 @@ versioning.
 
 ### Added
 
+- Answering an owed reply drafts it: with owed-reply drafting on, work pickup gives your answer to
+  the draft step as the instruction, saves the draft unsent where placement allows, and writes
+  what happened on the item. See [docs/work-pickup.md](docs/work-pickup.md). Placement now also
+  refuses a draft tool whose name says it sends a draft.
+
 - Session sweep (`agentic-co sessions`, `ext/session_sweep.py`): reads finished Claude Code
   sessions and proposes, or files, what they asked for that nothing filed, on a schedule or from
   the Stop and SessionEnd hooks. Off by default; see [docs/sessions.md](docs/sessions.md).

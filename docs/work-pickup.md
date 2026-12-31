@@ -36,6 +36,33 @@ Each cycle, after the hub sync, the answers not yet seen on each open item held 
 | `noted` | nothing; also what an unreadable model answer counts as |
 | `owner_only` | nothing |
 
+### On an owed reply, the answer is the instruction for the draft
+
+When the item is an [owed reply](owed-replies.md), `extensions` includes
+`agentco_harness.ext.owed_replies` and `owed_replies.drafting.enabled` is true, the answer is
+not sorted and the word check below does not apply: it can only produce a draft. A new draft
+run is filed (replacing one still open), given every answer you have written on the item,
+oldest first, and worked in the same cycle. With [placement](owed-replies.md#put-the-draft-in-the-destination-optional)
+on, the draft is saved unsent in the destination. Nothing is ever sent.
+
+What happened is written on the item as an `[agent result]` answer:
+
+| first line | meaning |
+|---|---|
+| `Draft saved unsent in <where>: <link>` | it is in your drafts there; the text follows |
+| `Draft written, not placed (<why>). Nothing was sent.` | the text follows; copy it yourself |
+| `No draft: only you know this. Missing: ...` | answer again with it |
+| `No draft: <why>. Answer again to retry.` | the thread could not be read, or drafting failed |
+
+An answer is cut at the hub's 2000 characters (the node keeps the whole draft). If the node has
+a clean-room list that flags the text, the draft stays on the node. A later answer makes a new
+draft. An answer the pickup had already sorted before this was switched on is not revisited:
+answer again. With drafting off, an owed item is sorted like any other.
+
+`work show` has `metadata.work_pickup`: `class` (`act`, `noted`, `owner_only` or `draft`), `at`,
+`seen`, and for a draft `draft.status` (`drafting`, `placed`, `not_placed`, `needs_you`,
+`failed`, `not_filed`), `draft.link`, `draft.where` and `draft.reason`.
+
 **Someone else's text never gets ordinary permissions.** A `code` bead is filed only for
 an item this node wrote: `source` is `work-cli` (`work new`) or `manual`
 (`tasks create --assign`), with none of the metadata `owed_reply`, `ritual_key`,
