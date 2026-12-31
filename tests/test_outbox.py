@@ -43,6 +43,7 @@ HUB_PUSH_VERBS = (
     "sop_activate",
     "memory_create",
     "memory_revise",
+    "work_revise",
 )
 
 REPORT = {"item_id": "w-17", "outcome": "done", "summary": "Ran the nightly sweep."}

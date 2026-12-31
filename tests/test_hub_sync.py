@@ -32,6 +32,9 @@ class State:
         self.items: dict[str, dict] = {}
         self.n = 0
         self.answers_for = {"rt", "dana"}   # actors whose party owns items assigned to dana
+        self.old = False                    # a hub with no `work revise` route
+        self.refuse_revise = None           # (status, code) to answer a revision with
+        self.revisions: list[dict] = []     # every revision request received
 
 
 def make_hub():
@@ -76,6 +79,24 @@ def make_hub():
                       "assigned_agent": p.get("assignedAgent"), "leased_by": None, "result": None,
                       "metadata": {**(p.get("metadata") or {}), "filed_by": actor}}
                 state.items[it["id"]] = it
+                return self._send(200, {"state": "accepted", "item": it})
+            m = re.fullmatch(r"/work/(w-\d+)/revise", self.path)
+            if m:
+                state.revisions.append(p)
+                if state.old:
+                    return self._send(404, {"detail": "Not Found"})
+                if state.refuse_revise:
+                    status, code = state.refuse_revise
+                    return self._send(status, {"state": "refused", "code": code, "message": "no"})
+                it = state.items[m.group(1)]
+                if it["metadata"]["filed_by"] != actor:
+                    return self._send(403, {"state": "refused", "code": "not_the_filer", "message": "no"})
+                if it["status"] == "done":
+                    return self._send(409, {"state": "refused", "code": "work_conflict", "message": "closed"})
+                if "title" in p:
+                    it["title"] = p["title"]
+                if "description" in p:
+                    it["metadata"]["description"] = p["description"]
                 return self._send(200, {"state": "accepted", "item": it})
             m = re.fullmatch(r"/work/(w-\d+)/resolve", self.path)
             if m:

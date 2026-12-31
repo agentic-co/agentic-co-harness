@@ -71,6 +71,8 @@ EXPECTED_SITES = {
                "cleared. Not a completion; no verb resets"),
     ("cli.py", "bare assigned_to write; there is no `assign` verb"),
     ("cli.py", "bare actual_hours write; there is no verb for it"),
+    ("cli.py", "`work update` — a person's item `title`/`description`, non-metadata fields no "
+               "verb touches; never touches status"),
     ("rca.py", "writes `description`, a non-metadata field no verb touches"),
     ("owed.py", "rewrites a person's item `description` with the draft, same gap as rca.py; "
                 "never touches status"),
@@ -88,7 +90,7 @@ EXPECTED_SITES = {
 #: hide a new one arriving next to an old one.
 EXPECTED_COUNTS = {
     "orchestrator.py": 6,
-    "cli.py": 4,
+    "cli.py": 5,
     "asop_store.py": 1,
     "humans.py": 1,
     "rca.py": 1,

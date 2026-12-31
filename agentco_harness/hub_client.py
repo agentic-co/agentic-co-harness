@@ -213,6 +213,24 @@ class HubClient:
                                  http_status=e.http_status) from e
             raise
 
+    def revise_work(self, item_id: str, *, title: Optional[str] = None,
+                    description: Optional[str] = None) -> dict:
+        """Rewrite the title and/or description of an open item this actor filed
+        (hub `POST /work/{id}/revise`)."""
+        payload: dict = {}
+        if title is not None:
+            payload["title"] = title
+        if description is not None:
+            payload["description"] = description
+        try:
+            return self._request("POST", f"/work/{item_id}/revise", payload)
+        except HubRefusal as e:
+            # As for `answer`: no route, no refusal code of the hub's own.
+            if e.http_status in (404, 405) and e.code.startswith("http_"):
+                raise HubRefusal("revise_unsupported", "this hub has no `work revise` yet; update the hub",
+                                 http_status=e.http_status) from e
+            raise
+
     def renew(self, item_id: str, attempt: int, ttl_seconds: Optional[int] = None) -> dict:
         """Extend the lease this node holds, fenced on `attempt`. The heartbeat of
         a long step; never moves the fence (hub `POST /work/{id}/renew`)."""

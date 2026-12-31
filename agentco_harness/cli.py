@@ -3768,7 +3768,8 @@ def work_list(ctx, show_all, as_json):
         rows.append({"id": t.id, "title": t.title, "kind": kind_of(t), "status": t.status.value,
                      **_work_answers(t.metadata or {}),
                      "assignee": human_name(t), "hubItem": info.get("item_id"),
-                     "synced": bool(info.get("item_id")), "error": info.get("error"),
+                     "synced": bool(info.get("item_id")),
+                     "error": info.get("error") or info.get("text_error"),
                      "snoozedUntil": (t.metadata or {}).get("snoozed_until"),
                      "draft": ((t.metadata or {}).get("owed_reply") or {}).get("status")})
     if as_json:
@@ -3802,6 +3803,50 @@ def _work_hub(config, ref, verb):
         return verb(client)
     except (HubRefusal, HubUnreachable) as e:
         raise click.ClickException(f"the hub did not take {ref}: {e}")
+
+
+@work.command("update")
+@click.argument("ref")
+@click.option("--title", default=None, help="The new title.")
+@click.option("--body", default=None, help="The new description.")
+@click.pass_context
+def work_update(ctx, ref, title, body):
+    """Change an open work item's title or description, here and on the hub.
+
+    REF is a local id, or the id of a hub item this node filed."""
+    from .hub_sync import DESCRIPTION_MAX, TITLE_MAX, human_name, info_of
+    if title is None and body is None:
+        raise click.ClickException("give --title and/or --body")
+    if title is not None and (not title.strip() or len(title) > TITLE_MAX):
+        raise click.ClickException(f"the title must be 1 to {TITLE_MAX} characters")
+    if body is not None and len(body) > DESCRIPTION_MAX:
+        raise click.ClickException(f"the description is at most {DESCRIPTION_MAX} characters")
+    changes = {k: v for k, v in (("title", title), ("description", body)) if v is not None}
+    config = Config.load(ctx.obj["config_path"])
+    beads = open_lifecycle(config.tasks_path)
+    try:
+        task = _work_bead(beads, ref)
+    except click.ClickException:
+        if not config.hub.url:
+            raise
+        _work_hub(config, ref, lambda c: c.revise_work(ref, **changes))
+        click.echo(f"updated at the hub: {ref}")
+        return
+    if not human_name(task):
+        raise click.ClickException(f"{task.id} is not a person's work item")
+    if task.status.value in ("done", "skipped", "cancelled", "failed"):
+        raise click.ClickException(f"{task.id} is already {task.status.value}")
+    if info_of(task).get("direction") == "down" or (task.metadata or {}).get("hub"):
+        raise click.ClickException(f"{task.id} was filed elsewhere; only its filer may change its text")
+    if body is not None and (task.metadata or {}).get("owed_reply"):
+        raise click.ClickException(
+            f"{task.id} is an owed reply: its description is rebuilt from the thread and would be overwritten")
+    beads.update(task.id, **changes)
+    click.echo(f"updated: {task.id}")
+    _work_sync(ctx, beads)
+    error = info_of(beads.get(task.id) or task).get("text_error")
+    if error:
+        click.echo(f"({error})", err=True)
 
 
 @work.command("answer")
