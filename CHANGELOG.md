@@ -8,6 +8,11 @@ versioning.
 
 ### Added
 
+- Answering an owed reply drafts it: with owed-reply drafting on, work pickup gives your answer to
+  the draft step as the instruction, saves the draft unsent where placement allows, and writes
+  what happened on the item. See [docs/work-pickup.md](docs/work-pickup.md). Placement now also
+  refuses a draft tool whose name says it sends a draft.
+
 - Session sweep (`agentic-co sessions`, `ext/session_sweep.py`): reads finished Claude Code
   sessions and proposes, or files, what they asked for that nothing filed, on a schedule or from
   the Stop and SessionEnd hooks. Off by default; see [docs/sessions.md](docs/sessions.md).
@@ -56,6 +61,10 @@ versioning.
   `owed-reply-draft` (`asops/owed-replies/`). What the inbox triage says is waiting on you becomes one work item
   per conversation, closed when you reply; urgent or old ones get a draft with evidence, never sent.
   See `docs/owed-replies.md`.
+- Owed replies can save the draft, unsent, in the destination's drafts where the tool has them
+  (`owed_replies.placement`, off by default, chat source only): a separate feed profile with one
+  draft-creating tool, a fourth `place` step in `owed-reply-draft` (revise an existing node to v2),
+  and a link to the conversation or ticket on every owed item.
 - Company rituals: `agentic-co ritual gather|check|file|run` and the generic ASOPs `company-standup`,
   `company-standdown` and `company-weekly-retro` (`asops/company-rituals/`). Each node reads only the sources its
   own `extension_settings.ritual` config names and files decisions (with summary and options) and follow-ups as work

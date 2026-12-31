@@ -22,6 +22,8 @@ roles:
     kind: agent
   publisher:
     kind: agent
+  placer:
+    kind: agent
 steps:
 - step: 1
   name: gather
@@ -65,9 +67,9 @@ steps:
       agentic-co owed check draft --dir owed
     timeout_s: 60
 - step: 3
-  name: attach and stop
+  name: attach
   role: publisher
-  purpose: Put the draft on the work item and stop. The item stays open until the person's own reply closes it.
+  purpose: Put the draft on the work item. The item stays open until the person's own reply closes it.
   entry_check: The draft gate passed.
   inputs: The run's draft file.
   definition_of_done: >-
@@ -81,5 +83,26 @@ steps:
     kind: deterministic
     check: >-
       agentic-co owed check attached --dir owed
+    timeout_s: 60
+- step: 4
+  name: place and stop
+  role: placer
+  purpose: >-
+    Where the destination has drafts only the person can see, and the node allows it, save the draft
+    there unsent and record where it is. Otherwise record why not and leave it on the work item. Stop.
+  entry_check: The attach gate passed.
+  inputs: The draft on the work item; the node's placement configuration.
+  definition_of_done: >-
+    The item says where the draft is, or the run records why it was not placed. Nothing was sent.
+  validation: The run records one placement outcome and its reason.
+  write_back: The work item's description and metadata.
+  common_mistakes:
+  - Sending, posting or scheduling instead of saving a draft.
+  - Placing the same text a second time.
+  - Failing the run because the draft could not be placed. It is still on the item.
+  gate:
+    kind: deterministic
+    check: >-
+      agentic-co owed check placed --dir owed
     timeout_s: 60
 proposals: []
