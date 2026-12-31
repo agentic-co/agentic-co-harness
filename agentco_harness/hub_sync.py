@@ -9,6 +9,9 @@ work that belongs to a PERSON. It has no lease, because a person never pulls.
           Every cycle re-runs the sweep and the key makes that a no-op, so feeds,
           inbox triage, recurring definitions and `work new` all reach the hub by
           one rule, with no per-source code.
+  * TEXT  when the title or description of a bead filed UP changes, the hub item is
+          revised (hub `work revise`), so the hub does not show the text it was filed
+          with. A hub without the route leaves the old text there and the rest syncs.
   * STATUS  completing, declining or snoozing the bead is reported with the hub's
           `resolve` verb. A hub that already closed the item wins, see DOWN.
   * DOWN  hub items assigned to `hub.human` become local human beads (they show in
@@ -29,6 +32,7 @@ syncs nothing and the cycle goes on. One bead's refusal is recorded on that bead
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -41,21 +45,28 @@ SYNC_KEY = "hub_sync"
 _OPEN = (TaskStatus.PENDING, TaskStatus.BLOCKED, TaskStatus.IN_PROGRESS)
 _CLOSED_LOCALLY = (TaskStatus.DONE, TaskStatus.SKIPPED, TaskStatus.CANCELLED, TaskStatus.FAILED)
 _MAX_KEY = 150
+#: The hub's bounds on a revised title and description; a filing uses the same,
+#: so what was filed and what is revised are cut at one place.
+TITLE_MAX = 500
+DESCRIPTION_MAX = 20_000
+#: A hub answer that will not change for the same text, so it is not sent again.
+_FINAL_STATUS = (400, 403, 404, 409, 422)
 
 
 @dataclass
 class SyncReport:
     filed: list[str] = field(default_factory=list)
+    revised: list[str] = field(default_factory=list)
     reported: list[str] = field(default_factory=list)
     mirrored: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.filed or self.reported or self.mirrored or self.closed or self.errors)
+        return bool(self.filed or self.revised or self.reported or self.mirrored or self.closed or self.errors)
 
     def summary(self) -> str:
-        return (f"filed {len(self.filed)}, reported {len(self.reported)}, mirrored {len(self.mirrored)}, "
+        return (f"filed {len(self.filed)}, revised {len(self.revised)}, reported {len(self.reported)}, mirrored {len(self.mirrored)}, "
                 f"closed {len(self.closed)}, errors {len(self.errors)}")
 
 
@@ -84,6 +95,15 @@ def kind_of(task: Task) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def local_text(task: Task) -> tuple[str, str]:
+    """The title and description this bead shows on the hub."""
+    return task.title[:TITLE_MAX], (task.description or "")[:DESCRIPTION_MAX]
+
+
+def _digest(title: str, description: str) -> str:
+    return hashlib.sha256(json.dumps([title, description]).encode()).hexdigest()[:16]
 
 
 def _note(beads: Beads, task: Task, **fields) -> Task:
@@ -122,7 +142,7 @@ def _up_metadata(client: HubClient, task: Task) -> dict:
     """
     meta = task.metadata or {}
     kind = kind_of(task)
-    out: dict = {"work_kind": kind, "description": (task.description or "")[:4000],
+    out: dict = {"work_kind": kind, "description": local_text(task)[1],
                  "runtime": client.actor}
     if kind == "decision":
         out["kind"] = "decision"
@@ -144,7 +164,7 @@ def file_up(client: HubClient, beads: Beads, report: SyncReport) -> None:
             continue
         try:
             made = client.create_work(
-                task.title, natural_key=own_key(client, task), assigned_agent=name,
+                local_text(task)[0], natural_key=own_key(client, task), assigned_agent=name,
                 metadata=_up_metadata(client, task))
         except HubRefusal as e:
             _fail(report, beads, task, e)
@@ -153,8 +173,57 @@ def file_up(client: HubClient, beads: Beads, report: SyncReport) -> None:
         beads.annotate(task.id, {SYNC_KEY: {
             "item_id": item.get("id"), "hub_id": client.origin_id(), "direction": "up",
             "assignee": name, "filed_at": _now(),
+            # What the hub holds, not what was sent: a repeated key returns the
+            # earlier item, and `push_text` then brings it up to date.
+            "text": _digest(item.get("title") or "", (item.get("metadata") or {}).get("description") or ""),
             "declines_pushed": len((task.metadata or {}).get("decline_history") or [])}})
         report.filed.append(task.id)
+
+
+# ------------------------------------------------------------------ TEXT
+
+def push_text(client: HubClient, beads: Beads, report: SyncReport) -> None:
+    """Revise the hub item of a bead filed up whose title or description changed.
+
+    Runs before `push_status`, so a bead completed with a last change sends the
+    text while the hub item is still open. A bead synced before the text was
+    recorded is sent once; the hub ignores text equal to what it holds. A hub
+    that cannot take a revision (no route, or not allowed to this credential)
+    is asked once per sweep and again next cycle.
+    """
+    origin = None
+    for task in beads.list():
+        info = info_of(task)
+        if not info.get("item_id") or info.get("closed") or info.get("direction") != "up":
+            continue
+        if task.status not in _OPEN and task.status is not TaskStatus.DONE:
+            continue
+        title, description = local_text(task)
+        digest = _digest(title, description)
+        if digest in (info.get("text"), info.get("text_refused")):
+            continue
+        origin = origin or client.origin_id()
+        if info.get("hub_id") != origin:
+            continue
+        try:
+            client.revise_work(info["item_id"], title=title, description=description)
+        except HubRefusal as e:
+            why = f"hub text not updated: {e}"[:300]
+            if e.code in ("revise_unsupported", "route_not_allowed"):
+                if info.get("text_error") != why:     # said once, not every cycle
+                    _note(beads, task, text_error=why)
+                    report.errors.append(f"{task.id}: {why}")
+                return
+            if e.code == "work_conflict":
+                # closed on the hub meanwhile; `pull_down` closes the bead
+                _note(beads, task, text_refused=digest, text_error=None)
+                continue
+            _note(beads, task, text_error=why,
+                  text_refused=digest if e.http_status in _FINAL_STATUS else None)
+            report.errors.append(f"{task.id}: {why}")
+            continue
+        _note(beads, task, text=digest, text_refused=None, text_error=None)
+        report.revised.append(task.id)
 
 
 # ------------------------------------------------------------------ STATUS
@@ -268,8 +337,9 @@ def note_answers(beads: Beads, task: Task, item: dict) -> None:
 # ------------------------------------------------------------------ entry points
 
 def sync(client: HubClient, beads: Beads, human: Optional[str]) -> SyncReport:
-    """Status up, new beads up, then the hub's view down. Raises `HubUnreachable`."""
+    """Changed text up, status up, new beads up, then the hub's view down. Raises `HubUnreachable`."""
     report = SyncReport()
+    push_text(client, beads, report)
     push_status(client, beads, report)
     file_up(client, beads, report)
     pull_down(client, beads, human, report)

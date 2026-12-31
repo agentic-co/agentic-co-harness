@@ -541,7 +541,7 @@ def apply(config, state: dict) -> dict:
         beads.report_result(task.id, task.lease_attempt, TaskStatus.DONE, result=entry["why"])
         closed.append(task.id)
     # With a close-out step next, it syncs: a resolve then carries what happened.
-    error = sync_hub(config) if (filed or closed) and not owed_close_out.active(config) else None
+    error = sync_hub(config) if (filed or updated or closed) and not owed_close_out.active(config) else None
     return {"filed": filed, "updated": updated, "closed": closed, "sync_error": error,
             "source_errors": state["errors"]}
 

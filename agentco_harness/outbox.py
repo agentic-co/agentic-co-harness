@@ -83,6 +83,7 @@ PUSH_VERBS: tuple[str, ...] = (
     "sop_activate",
     "memory_create",
     "memory_revise",
+    "work_revise",
 )
 
 #: The body of the hub's `POST /memory` (`MEMORY_CREATE_KEYS` in its
@@ -96,6 +97,12 @@ MEMORY_CREATE_KEYS: tuple[str, ...] = (
 #: the rest is the body of the hub's `POST /memory/{id}/revise`.
 MEMORY_REVISE_FIELDS: tuple[str, ...] = ("title", "body", "kind", "tags", "applies_to", "provenance")
 MEMORY_REVISE_KEYS: tuple[str, ...] = ("item_id", "expected_version", *MEMORY_REVISE_FIELDS)
+
+#: `itemId` names a work item this node filed and `expected_version` the text
+#: version it was read at (`metadata.text_version`, 1 when absent); the rest is
+#: the body of the hub's `POST /work/{id}/revise`.
+WORK_REVISE_FIELDS: tuple[str, ...] = ("title", "description")
+WORK_REVISE_KEYS: tuple[str, ...] = ("itemId", "expected_version", *WORK_REVISE_FIELDS)
 
 #: Who wrote an item is the signature, never the payload.
 MEMORY_IDENTITY_KEYS: tuple[str, ...] = ("author", "author_kind", "created_by", "updated_by")
@@ -119,6 +126,7 @@ VERB_CLASS: dict[str, str] = {
     "release_scope": CLASS_WORK,
     "snapshot": CLASS_WORK,
     "work_report": CLASS_WORK,
+    "work_revise": CLASS_WORK,
     "attest": CLASS_WORK,
     "adjudicate": CLASS_WORK,
     "sop_revise": CLASS_KNOWLEDGE,
@@ -243,6 +251,23 @@ def _validate(verb: Any, payload: Any, agent_label: Any) -> None:
             )
         if not set(payload) & set(MEMORY_REVISE_FIELDS):
             raise _invalid(f"memory_revise changes nothing; send any of {list(MEMORY_REVISE_FIELDS)}")
+    if verb == "work_revise":
+        unknown = sorted(set(payload) - set(WORK_REVISE_KEYS))
+        if unknown:
+            raise _invalid(
+                f"work_revise payload has unknown key(s) {unknown}; known: {list(WORK_REVISE_KEYS)}."
+            )
+        item_id = payload.get("itemId")
+        if not isinstance(item_id, str) or not item_id.strip():
+            raise _invalid("work_revise requires `itemId`, the item to revise")
+        version = payload.get("expected_version")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise _invalid(
+                "work_revise requires `expected_version`, a positive integer: the text version "
+                "the change was made against"
+            )
+        if not set(payload) & set(WORK_REVISE_FIELDS):
+            raise _invalid(f"work_revise changes nothing; send any of {list(WORK_REVISE_FIELDS)}")
     if agent_label is not None and not isinstance(agent_label, str):
         raise _invalid(f"agent_label must be a string or absent, got {type(agent_label).__name__}")
 

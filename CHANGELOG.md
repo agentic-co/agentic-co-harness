@@ -8,6 +8,12 @@ versioning.
 
 ### Added
 
+- A changed title or description of a work item filed on the hub is now sent there (hub
+  `work revise`), so a refreshed owed reply no longer shows its first text. That includes its
+  draft and evidence. New `work update <id> [--title] [--body]` and the `work_revise` outbox
+  verb. Against a hub without the route the bead records it and the sync goes on. See
+  [docs/work-sync.md](docs/work-sync.md).
+
 - Answering an owed reply drafts it: with owed-reply drafting on, work pickup gives your answer to
   the draft step as the instruction, saves the draft unsent where placement allows, and writes
   what happened on the item. See [docs/work-pickup.md](docs/work-pickup.md). Placement now also
