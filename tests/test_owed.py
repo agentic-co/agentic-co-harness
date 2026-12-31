@@ -45,6 +45,8 @@ class Fake:
         self.reads: list[str] = []
         self.prompts: list[str] = []
         self.read_error = ""
+        self.placements: list[tuple[str, str]] = []     # (profile path, prompt)
+        self.placement = {"placed": True, "link": None, "detail": "saved"}   # or a FeedFailure
         self.answer = {"ask": "status", "needs_human": False, "missing": "",
                        "draft": "It ships Friday.", "unverified": ["the Friday date"],
                        "evidence": [{"claim": "they asked about the ship date", "source": "message 1"}]}
@@ -52,6 +54,9 @@ class Fake:
     def open_feed(self, inbox):
         def opener(schema):
             def run(prompt):
+                if inbox.feed_profile.endswith("place.yaml"):
+                    self.placements.append((inbox.feed_profile, prompt))
+                    return self.placement if isinstance(self.placement, FeedFailure) else FeedResult(self.placement)
                 self.reads.append(prompt)
                 if self.read_error:
                     return FeedFailure(self.read_error)
@@ -77,7 +82,8 @@ def fake(monkeypatch):
 
 
 class Node:
-    def __init__(self, tmp_path, drafting="", source="slack", extra="", hub_block="hub:\n  human: dana\n"):
+    def __init__(self, tmp_path, drafting="", source="slack", extra="", hub_block="hub:\n  human: dana\n",
+                 draft_asop=None):
         self.dir = tmp_path
         self.state = tmp_path / "inbox-state"
         inbox = tmp_path / "inbox.yaml"
@@ -94,7 +100,8 @@ class Node:
             "extensions: [agentco_harness.ext.owed_replies]\n"
             f"extension_settings:\n  owed_replies:\n    inboxes: [{inbox}]\n{drafting}{extra}")
         for name in ("owed-reply-track", "owed-reply-draft"):
-            assert self.run("sop", "create", str(ASOP_DIR / f"{name}.yaml"), "--author", "t", "--id", name).exit_code == 0
+            body = draft_asop if draft_asop and name == "owed-reply-draft" else ASOP_DIR / f"{name}.yaml"
+            assert self.run("sop", "create", str(body), "--author", "t", "--id", name).exit_code == 0
             assert self.run("sop", "activate", name, "1").exit_code == 0
 
     def run(self, *args):
@@ -387,4 +394,174 @@ def test_the_asops_stay_generic_and_gated(name):
     text = (ASOP_DIR / f"{name}.yaml").read_text()
     assert not re.search(r"/Users/|/home/|slack|jira|teams|outlook|github", text, re.I)
     gates = re.findall(r"check: >-\n\s+(.*)", text)
-    assert len(gates) == (4 if name == "owed-reply-track" else 3) and all(g.startswith("agentic-co owed check ") for g in gates)
+    assert len(gates) == {"owed-reply-track": 4, "owed-reply-draft": 4}[name] and all(g.startswith("agentic-co owed check ") for g in gates)
+
+
+# ---------------------------------------------------------------- placing the draft
+
+DRAFT_TOOL = "mcp__chat__send_message_draft"
+DRAFT_TEXT = 'Hi Sam,\n\nit ships "Friday" {if green}.\n  - Dana'
+
+
+def _placing(tmp_path, *, tools=(DRAFT_TOOL,), tool=DRAFT_TOOL, enabled=True, source="slack", **kw):
+    profile = tmp_path / "place.yaml"
+    ack = "".join(f"  {t}: creates an unsent draft\n" for t in tools if "read" not in t)
+    profile.write_text(
+        "name: place-example\nkind: chat\nworkdir: /tmp/feed\nmcp_server: chat\n"
+        f"allowed_tools: [{', '.join(tools)}]\ndenied_tools: [mcp__chat__send_message]\n"
+        f"write_allowed_ack:\n{ack}output_schema: {{type: object}}\n")
+    extra = (f"    placement:\n      enabled: {str(enabled).lower()}\n      draft_tool: {tool}\n"
+             f"      profiles: {{{source}: {profile}}}\n")
+    return Node(tmp_path, source=source, extra=extra, **kw)
+
+
+def _draft_one(node, **loop):
+    node.loop(**loop)
+    _ok(node.run("owed", "run"))
+    _ok(node.run("owed", "draft", node.items()[0].id))
+    return node.items()[0]
+
+
+def _run_states(node):
+    return {t.status.value for t in node.beads.list() if t.title.startswith("owed-reply-draft ")}
+
+
+def test_the_draft_is_placed_verbatim_and_the_item_says_where(tmp_path, fake):
+    fake.answer["draft"] = DRAFT_TEXT
+    fake.placement = {"placed": True, "link": "https://acme.example/drafts/7", "detail": "saved"}
+    node = _placing(tmp_path, tools=(DRAFT_TOOL, "mcp__chat__read_thread"))
+    item = _draft_one(node, thread="900.1")
+    placed = owed.meta_of(item)["placed"]
+    assert placed["ok"] and placed["where"] == "chat draft" and placed["at"]
+    assert placed["link"] == "https://acme.example/drafts/7"
+    assert "Draft is in chat draft: https://acme.example/drafts/7\nDRAFT, not sent" in item.description
+    ((profile, prompt),) = fake.placements
+    assert profile.endswith("place.yaml") and DRAFT_TEXT in prompt and "thread_ts 900.1" in prompt
+    assert "C0AAA" in prompt and THREAD not in prompt
+    assert item.status is TaskStatus.PENDING and _run_states(node) == {"done"}
+
+
+def test_a_direct_chat_is_drafted_inline_and_a_foreign_link_is_not_kept(tmp_path, fake):
+    fake.placement = {"placed": True, "link": "https://evil.example/x", "detail": ""}
+    node = _placing(tmp_path)
+    node.inbox.write_text(node.inbox.read_text().replace("[C0AAA]", "[D0BBB]"))
+    item = _draft_one(node, container="D0BBB", kind="dm")
+    assert "not inside a thread" in fake.placements[0][1]
+    assert owed.meta_of(item)["placed"]["link"] == "https://acme.example/D0BBB/1000.1"
+
+
+@pytest.mark.parametrize("tools,tool,why", [
+    ((DRAFT_TOOL, "mcp__chat__send_message"), DRAFT_TOOL, "another write tool"),
+    (("mcp__chat__send_message",), "mcp__chat__send_message", "'draft' in its name"),
+    (("mcp__chat__read_thread",), DRAFT_TOOL, "does not allow"),
+])
+def test_a_profile_that_could_do_more_than_draft_is_refused(tmp_path, fake, tools, tool, why):
+    node = _placing(tmp_path, tools=tools, tool=tool)
+    if "mcp__chat__send_message" in tools:      # a tool cannot be both allowed and denied
+        profile = tmp_path / "place.yaml"
+        profile.write_text(profile.read_text().replace("denied_tools: [mcp__chat__send_message]",
+                                                       "denied_tools: [mcp__chat__delete_message]"))
+    item = _draft_one(node)
+    placed = owed.meta_of(item)["placed"]
+    assert not fake.placements and not placed["ok"] and why in placed["detail"]
+    assert owed.meta_of(item)["status"] == "ready" and "It ships Friday." in item.description
+    assert "Draft is below. Open: https://acme.example/C0AAA/1000.1" in item.description
+
+
+def test_a_ticket_gets_its_link_and_nothing_is_written(tmp_path, fake):
+    node = _placing(tmp_path, source="jira")
+    AssignedTracker(node.state).update([{"key": "PROJ-12", "summary": "Ship", "status": "To Do",
+                                         "status_category": "new", "blocked": False}], datetime.now(timezone.utc))
+    _ok(node.run("owed", "run"))
+    (item,) = node.items()
+    assert owed.meta_of(item)["link"] == "https://acme.example/browse/PROJ-12"
+    _ok(node.run("owed", "draft", item.id))
+    item = node.items()[0]
+    placed = owed.meta_of(item)["placed"]
+    assert (placed["where"], placed["ok"], placed["link"]) == \
+        ("on the work item", False, "https://acme.example/browse/PROJ-12")
+    assert "Draft is below. Open: https://acme.example/browse/PROJ-12" in item.description
+    assert not fake.placements and _run_states(node) == {"done"}
+
+
+def test_a_source_without_drafts_returns_the_link_it_has():
+    out = get_owed_source("github").place_draft(
+        ItemRef("github", permalink="https://x.example/a/b/pull/3"), "text", None, None)
+    assert (out.where, out.link) == ("on the work item", "https://x.example/a/b/pull/3")
+    assert get_owed_source("teams").place_draft(ItemRef("teams"), "text", None, None) is None
+
+
+def test_the_same_text_is_placed_once(tmp_path, fake):
+    node = _placing(tmp_path)
+    item = _draft_one(node)
+    _ok(node.run("owed", "draft", item.id))
+    item = node.items()[0]
+    meta = owed.meta_of(item)
+    assert len(fake.placements) == 1 and meta["placed"]["ok"] and not meta["placed"].get("stale")
+    assert "Draft is in chat draft" in item.description and "older draft" not in item.description
+
+
+def test_a_new_message_marks_the_placed_draft_stale(tmp_path, fake):
+    node = _placing(tmp_path)
+    _draft_one(node)
+    node.loop("1005.1", thread="1000.1")
+    _ok(node.run("owed", "run"))
+    item = node.items()[0]
+    assert owed.meta_of(item)["placed"]["stale"] and "Draft is in" not in item.description
+    assert "An older draft may still be in chat draft:" in item.description
+    fake.answer["draft"] = "It slips to Monday."
+    _ok(node.run("owed", "draft", item.id))
+    item = node.items()[0]
+    assert len(fake.placements) == 2 and "It slips to Monday." in fake.placements[1][1]
+    assert "Draft is in chat draft" in item.description and "older draft may still" in item.description
+
+
+@pytest.mark.parametrize("answer,retried", [
+    ({"placed": False, "link": None, "detail": "a draft already exists there"}, True),
+    ({"placed": "yes", "link": None, "detail": ""}, False),
+    (FeedFailure("claude run timed out"), False),
+])
+def test_a_placement_failure_leaves_the_draft_on_the_item(tmp_path, fake, answer, retried):
+    fake.placement = answer
+    node = _placing(tmp_path)
+    item = _draft_one(node)
+    meta = owed.meta_of(item)
+    assert meta["status"] == "ready" and not meta["placed"]["ok"] and meta["placed"]["detail"]
+    assert "It ships Friday." in item.description and "Draft is below. Open:" in item.description
+    assert "Not placed there:" in item.description and _run_states(node) == {"done"}
+    _ok(node.run("owed", "draft", item.id))       # an unknown outcome is never placed again
+    assert len(fake.placements) == (2 if retried else 1)
+
+
+def test_placement_is_off_by_default(tmp_path, fake):
+    node = _placing(tmp_path, enabled=False)
+    item = _draft_one(node)
+    assert not fake.placements and "placed" not in owed.meta_of(item) and _run_states(node) == {"done"}
+    assert "Draft is below. Open:" in item.description
+
+
+def test_a_dry_run_says_how_many_it_would_place(tmp_path, fake):
+    node = _placing(tmp_path)
+    node.cfg.write_text(node.cfg.read_text().replace("    placement:", DRAFTING + "    placement:"))
+    node.loop(urgent=True)
+    state = owed.collect(node.config)
+    owed.apply(node.config, state)
+    out = _ok(node.run("owed", "run", "--dry-run"))
+    assert "would place: up to 1 draft(s)" in out.output and not fake.placements
+
+
+def test_a_node_on_the_three_step_procedure_keeps_working_and_can_be_revised(tmp_path, fake):
+    text = (ASOP_DIR / "owed-reply-draft.yaml").read_text()
+    head, rest = text.split("- step: 4\n")
+    old = tmp_path / "draft-v1.yaml"
+    old.write_text(head.replace("  placer:\n    kind: agent\n", "") + "proposals: []\n")
+    node = _placing(tmp_path, draft_asop=old)
+    item = _draft_one(node)
+    assert owed.meta_of(item)["status"] == "ready" and _run_states(node) == {"done"}
+    assert not fake.placements
+    new = tmp_path / "draft-v2.yaml"             # the change set `sop revise` takes has no asop_id
+    new.write_text(text.replace("asop_id: owed-reply-draft\n", ""))
+    _ok(node.run("sop", "revise", "owed-reply-draft", str(new), "--author", "t"))
+    _ok(node.run("sop", "activate", "owed-reply-draft", "2"))
+    _ok(node.run("owed", "draft", item.id))
+    assert len(fake.placements) == 1
