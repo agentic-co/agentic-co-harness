@@ -7,6 +7,7 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
+from . import untrusted
 from . import _lm
 from . import backends
 from . import completion as _completion
@@ -400,10 +401,9 @@ def _format_sop(sop: dict | None) -> str:
     for key in ("purpose", "trigger", "inputs", "definition_of_done"):
         if sop.get(key):
             lines.append(f"  {key}: {sop[key]}")
-    mistakes = sop.get("common_mistakes") or []
-    if mistakes:
-        lines.append("  common_mistakes:")
-        lines.extend(f"    - {m}" for m in mistakes)
+    lessons = untrusted.lessons_block(sop.get("common_mistakes"), heading="  common_mistakes")
+    if lessons:
+        lines.append(lessons)
     return "\n".join(lines) + "\n\n"
 
 
