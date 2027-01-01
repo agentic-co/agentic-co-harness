@@ -42,6 +42,7 @@ from typing import Optional
 from agentco.auth import canonical_query, sign, signing_string  # noqa: F401  (the hub's own; re-exported)
 from asop import gates as _asop_gates
 
+from . import untrusted
 from .beads import Beads, Task, TaskStatus, gate_kind
 
 ACTOR_HEADER = "x-agentco-actor"
@@ -403,8 +404,11 @@ class HubClient:
             value = plan.get(key)
             if value:
                 lines.append(f"{label}: {value}")
-        for mistake in plan.get("common_mistakes") or []:
-            lines.append(f"Common mistake to avoid: {mistake}")
+        # Lessons are text a past adjudication wrote, replayed into every later
+        # run of the step. They go in fenced, one bounded line each, as records.
+        lessons = untrusted.lessons_block(plan.get("common_mistakes"), heading="Common mistakes to avoid")
+        if lessons:
+            lines.append(lessons)
         gate = metadata.get("verify") or {}
         check = gate.get("check") or (gate.get("checks") or [None])[0]
         if check:
